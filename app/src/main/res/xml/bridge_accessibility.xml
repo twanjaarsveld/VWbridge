@@ -1,0 +1,11 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/service_description"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:packageNames="com.volkswagen.weconnect,android,com.android.intentresolver,com.google.android.intentresolver,com.samsung.android.app.sharelive,com.samsung.android.app.share,com.samsung.android.app.sharesheet,com.samsung.android.app.shareui,com.android.systemui"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:notificationTimeout="40"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:settingsActivity="nl.twanjaarsveld.vwbridge.MainActivity"/>

@@ -1,0 +1,12 @@
+<resources>
+  <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">#087E80</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:statusBarColor">#F3F6F7</item>
+    <item name="android:navigationBarColor">#F3F6F7</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:windowBackground">#F3F6F7</item>
+  </style>
+  <string name="service_description">VW Bridge reads Volkswagen for vehicle automation. Optional GPS refresh uses temporary on-device screenshots of the VW map and selects VW Bridge in the Android share sheet. Optional dedicated bridge mode wakes and dismisses only a non-secure lock screen, and relocks the phone after a bridge operation. Enable only if you trust this app.</string>
+</resources>

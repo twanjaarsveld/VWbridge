@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="nl.twanjaarsveld.vwbridge">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <queries><package android:name="com.volkswagen.weconnect"/></queries>
+    <application android:allowBackup="false" android:label="VW Bridge" android:icon="@drawable/ic_bridge" android:theme="@style/AppTheme" android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <activity android:name=".BridgeWakeActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="nl.twanjaarsveld.vwbridge.wake" android:finishOnTaskLaunch="true"/>
+        <activity android:name=".TouchCalibrationActivity" android:exported="false" android:excludeFromRecents="true"/>
+        <activity android:name=".LocationShareActivity" android:label="VW Bridge" android:exported="true" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".BridgeService" android:label="VW Bridge controls" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/bridge_accessibility"/>
+        </service>
+    </application>
+</manifest>

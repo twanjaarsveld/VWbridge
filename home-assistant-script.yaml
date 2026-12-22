@@ -1,0 +1,29 @@
+# Example for scripts.yaml in Home Assistant. Set your MQTT integration first.
+# Call script.vw_bridge_command with data: {"command": "climate_start"}.
+vw_bridge_command:
+  alias: VW Bridge command
+  mode: queued
+  fields:
+    command:
+      description: Previously taught VW Bridge command
+      required: true
+      selector:
+        select:
+          options:
+            - climate_start
+            - climate_stop
+            - charging_start
+            - charging_stop
+            - status_read
+  sequence:
+    - variables:
+        ts: "{{ (as_timestamp(now()) * 1000) | int }}"
+        request_id: "ha-{{ ts }}-{{ range(100000, 999999) | random }}"
+    - action: mqtt.publish
+      data:
+        topic: vwbridge/id4/command
+        qos: 1
+        retain: false
+        payload: >
+          {{ {'id': request_id, 'command': command, 'issued_at': ts | int,
+              'expires_at': (ts | int) + 90000} | to_json }}

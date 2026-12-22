@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'nl.twanjaarsveld.vwbridge'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'nl.twanjaarsveld.vwbridge'
+        minSdk 26
+        targetSdk 35
+        versionCode 28
+        versionName '0.6.22'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
+dependencies { implementation 'org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5' }
