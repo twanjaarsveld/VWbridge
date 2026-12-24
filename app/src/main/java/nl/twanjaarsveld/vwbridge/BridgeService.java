@@ -256,11 +256,13 @@ public class BridgeService extends AccessibilityService {
         if(r!=null&&Store.VW.equals(str(r.getPackageName())))return r;
         if(r!=null)r.recycle();
         List<AccessibilityWindowInfo> windows=getWindows();
-        for(AccessibilityWindowInfo w:windows){
+        if(windows==null)return null;
+        try{for(AccessibilityWindowInfo w:windows){
             if(w.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION||!(w.isActive()||w.isFocused()))continue;
             AccessibilityNodeInfo node=w.getRoot();
             if(node!=null){if(Store.VW.equals(str(node.getPackageName())))return node;node.recycle();}
-        }return null;
+        }}finally{for(AccessibilityWindowInfo w:windows)w.recycle();}
+        return null;
     }
     boolean scheduledRefreshRunning(){return running!=null&&running.scheduled;}
     boolean manualWorkPending(){
