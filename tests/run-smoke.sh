@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 classes=build/jvm-smoke
 mkdir -p "$classes"
 src=app/src/main/java/nl/twanjaarsveld/vwbridge
-names=(VehicleTelemetry HomeAssistantDiscovery LocationShare MqttSettings RefreshKind ChargingRefreshSchedule VwPresetRules VwLabels VwTapGeometry VwBatteryReading VwChargeLimitFlow VwChargingReading VwClimatePanel VwTemperatureWheel VwTemperatureFlow VwMapCaptureGeometry VwMapTapPlan VwMapVision VwMapTarget VwTouchCalibration ScreenWakePolicy PhoneBatteryVoltage)
+names=(VehicleTelemetry HomeAssistantDiscovery LocationShare MqttSettings RefreshKind ChargingRefreshSchedule VwPresetRules VwLabels VwTapGeometry VwBatteryReading VwChargeLimitFlow VwChargingReading VwClimatePanel VwTemperatureWheel VwTemperatureFlow VwMapCaptureGeometry VwMapTapPlan VwMapVision VwMapTarget VwTouchCalibration ScreenWakePolicy PhoneBatteryVoltage VwMapSemantic ChargingPublishQueue VwOdometer)
 files=()
 for n in "${names[@]}"; do files+=("$src/$n.java"); done
 if command -v javac >/dev/null 2>&1; then

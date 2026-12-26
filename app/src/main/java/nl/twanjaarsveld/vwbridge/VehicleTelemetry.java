@@ -43,7 +43,7 @@ final class VehicleTelemetry {
         if(!(value instanceof Number))return String.valueOf(value);
         double v=((Number)value).doubleValue();
         if(!Double.isFinite(v))return "None";
-        if(index(metric)>=0||Arrays.asList(VwChargingReading.KEYS).contains(metric)||"charge_limit_percent".equals(metric))return displayWhole(v);
+        if(index(metric)>=0||Arrays.asList(VwChargingReading.KEYS).contains(metric)||"charge_limit_percent".equals(metric)||VwOdometer.KEY.equals(metric))return displayWhole(v);
         return format(v);
     }
     static JSONObject reading(double value,long when)throws JSONException{return new JSONObject().put("value",value).put("read_at",java.time.Instant.ofEpochMilli(when).toString()).put("timestamp",when);}

@@ -19,7 +19,7 @@ final class HomeAssistantDiscovery {
     String configTopic(String type,String object){return root+"/"+type+"/"+id+"/"+object+"/config";}
     JSONObject common(String object,String name)throws JSONException{
         JSONObject device=new JSONObject();device.put("identifiers",new JSONArray().put(id));
-        device.put("name","VW Bridge");device.put("manufacturer","Twan Jaarsveld");device.put("model","VW Bridge");device.put("sw_version","0.6.22");
+        device.put("name","VW Bridge");device.put("manufacturer","Twan Jaarsveld");device.put("model","VW Bridge");device.put("sw_version","0.6.26");
         JSONObject cfg=new JSONObject();cfg.put("unique_id",id+"_"+object);cfg.put("name",name);cfg.put("device",device);return cfg;
     }
     // HA entity availability represents the MQTT transport, NOT execution readiness.
@@ -58,8 +58,12 @@ final class HomeAssistantDiscovery {
         phoneVoltage.put("suggested_display_precision",3);phoneVoltage.put("entity_category","diagnostic");
         phoneVoltage.put("availability_topic",availability());phoneVoltage.put("expire_after",120);
         out.put(configTopic("sensor",PhoneBatteryVoltage.KEY),enabled?phoneVoltage.toString():"");
-        // Retained empty config deletes the retired sensor without recreating the device.
-        out.put(configTopic("sensor","odometer_km"),"");
+        JSONObject odo=common(VwOdometer.KEY,"Odometer");
+        odo.put("state_topic",base+"/telemetry/"+VwOdometer.KEY);
+        odo.put("json_attributes_topic",base+"/telemetry/"+VwOdometer.KEY+"/meta");
+        odo.put("unit_of_measurement","km");odo.put("device_class","distance");
+        odo.put("state_class","total_increasing");odo.put("suggested_display_precision",0);
+        out.put(configTopic("sensor",VwOdometer.KEY),enabled?odo.toString():"");
         for(RefreshKind k:RefreshKind.values()){
             JSONObject sw=common(k.enabledKey(),k.label+" automatic refresh");
             sw.put("command_topic",pressTopic());sw.put("state_topic",settingTopic(k.enabledKey()));

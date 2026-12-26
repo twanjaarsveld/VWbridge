@@ -14,7 +14,7 @@ import org.json.JSONArray;
 
 public class MainActivity extends Activity {
     private static final int INK=0xff143342, TEAL=0xff087e80, MUTED=0xff526975, BG=0xfff3f6f7;
-    Store store; LinearLayout body; TextView status, log, vehicleValues, quickState, chargingValues, locationValues, phoneVoltage, screenModeStatus; final java.util.EnumMap<RefreshKind,RefreshUi> refreshUis=new java.util.EnumMap<>(RefreshKind.class); TextView[] recipeStates=new TextView[Store.COMMANDS.length];
+    Store store; LinearLayout body; TextView status, log, vehicleValues, quickState, chargingValues, locationValues, phoneVoltage, screenModeStatus; final java.util.EnumMap<RefreshKind,RefreshUi> refreshUis=new java.util.EnumMap<>(RefreshKind.class);
     EditText broker,port,user,password,topic,haRoot; CheckBox tls,foreground,haDiscovery; TextView mqttStatus,testResult,haStatus; Button testButton; String confirmedPlain=""; boolean testing=false;
     Handler h=new Handler(Looper.getMainLooper());
     final Runnable refresh=new Runnable(){public void run(){update();h.postDelayed(this,800);}};
@@ -35,91 +35,15 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=35) getWindow().getDecorView().setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);return i;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(18),dp(18),dp(18),dp(28));scroll.addView(body);setContentView(scroll);
-        add(body,txt("VW Bridge",32,INK,true));add(body,txt("Personal vehicle automation  ·  v0.6.22",14,MUTED,false));space(body,18);
-        LinearLayout c=card("Connection");
+        add(body,txt("VW Bridge",32,INK,true));add(body,txt("MQTT vehicle bridge  ·  v0.6.26",14,MUTED,false));space(body,18);
+        LinearLayout c=card("Bridge status");
         status=txt("",15,INK,true);add(c,status);space(c,8);
-        add(c,txt("Enable Accessibility once. The bridge inspects Volkswagen and its location share sheet. Optional dedicated phone mode can wake a non-secure phone.",14,MUTED,false));space(c,12);
-        full(c,"Open Accessibility settings",true,()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        full(c,"Open Volkswagen app",false,()->openVW());
+        phoneVoltage=txt("Phone battery voltage: Not read yet",14,MUTED,false);add(c,phoneVoltage);space(c,10);
+        two(c,"Accessibility",true,()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),"Open VW",false,()->openVW());
         space(body,12);
-        c=card("Dedicated bridge phone");
-        CheckBox screenMode=check(c,"Wake and lock screen automatically",store.bool(BridgeScreenMode.PREF,false));
-        screenModeStatus=txt("",14,MUTED,false);add(c,screenModeStatus);space(c,6);
-        add(c,txt("For Android 9+ with no PIN, password or pattern. Opens VW for remote commands and enabled automatic refreshes, then locks the screen if Bridge woke it. The CPU can stay awake for MQTT and timers; keep the phone powered.",13,MUTED,false));space(c,8);
-        screenMode.setOnCheckedChangeListener((v,checked)->{
-            if(checked&&!BridgeScreenMode.supported(this)){screenMode.setChecked(false);toast("Requires a phone without a secure screen lock (Android 9+).");return;}
-            store.p.edit().putBoolean(BridgeScreenMode.PREF,checked).apply();
-            BridgeService svc=BridgeService.instance;
-            if(svc!=null&&svc.screenMode!=null){if(!checked)svc.screenMode.end(false);svc.screenMode.updateCpu();}
-            update();
-        });
-        phoneVoltage=txt("Phone battery voltage: Not read yet",16,INK,true);add(c,phoneVoltage);
-        space(body,12);
-        c=card("Volkswagen controls");
-        quickState=txt("",16,INK,true);add(c,quickState);space(c,8);
-        CheckBox preset=check(c,"Use built-in VW climate layout (EN/NL)",store.bool("vw_preset",true));
-        preset.setOnCheckedChangeListener((v,checked)->store.p.edit().putBoolean("vw_preset",checked).apply());
-        add(c,txt("Start from the VW vehicle dashboard. Built-in climate controls open the Air Conditioning tile and check the panel before clicking Start or Stop. Disable the preset to use your saved climate routines.",13,MUTED,false));space(c,8);
-        full(c,"Start climate",true,()->runQuick("climate_start",-1));
-        full(c,"Stop climate",false,()->runQuick("climate_stop",-1));
-        full(c,"Refresh climate status",false,()->runQuick("climate_read",-1));
-        full(c,"Set climate temperature",true,()->setClimateTemperature());
-        addRefreshControls(c,RefreshKind.CLIMATE);
-        space(c,6);
-        space(c,6);add(c,txt("Charging limit",17,INK,true));space(c,4);
-        Spinner limit=new Spinner(this);String[] choices={"50%","60%","70%","80%","90%","100%"};
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,choices);limit.setAdapter(adapter);
-        int priorLimit=store.reading("charge_limit_percent").optInt("value",80);limit.setSelection(Math.max(0,Math.min(5,(priorLimit-50)/10)));add(c,limit);
-        full(c,"Set charging limit",true,()->runQuick("charge_limit",50+limit.getSelectedItemPosition()*10));
-        full(c,"Read charging limit",false,()->runQuick("charge_limit_read",-1));
-        add(c,txt("The bridge adjusts the limit, presses Save and verifies the stored value. The setting does not affect location-specific charge limits. No MQTT needed for these tests.",13,MUTED,false));
-        space(body,12);
-        c=card("Charging");
-        chargingValues=txt("",16,INK,true);add(c,chargingValues);space(c,8);
-        CheckBox chargingPreset=check(c,"Use built-in VW charging controls",store.bool("vw_charging_preset",true));
-        chargingPreset.setOnCheckedChangeListener((v,checked)->store.p.edit().putBoolean("vw_charging_preset",checked).apply());
-        full(c,"Start charging",true,()->runQuick("charging_start",-1));
-        full(c,"Stop charging",false,()->runQuick("charging_stop",-1));
-        full(c,"Refresh charging data",false,()->runQuick("charging_read",-1));
-        add(c,txt("Refresh charging data only reads the Volkswagen charging popup.",13,MUTED,false));
-        space(c,12);
-        addRefreshControls(c,RefreshKind.BATTERY);
-        add(c,txt("Battery refresh includes range and charging details.",13,MUTED,false));
-        space(body,12);
-        c=card("Vehicle data");
-        vehicleValues=txt("",17,INK,true);add(c,vehicleValues);space(c,8);
-        full(c,"Refresh battery / range",true,()->runQuick("battery_range_read",-1));
-        add(c,txt("Battery and range are read from the Volkswagen dashboard or battery details. If the vehicle is not synchronized, these can be old values. MQTT retains the last reading.",14,MUTED,false));
-        space(body,12);
-        c=card("Vehicle location");
-        locationValues=txt("",15,INK,true);add(c,locationValues);space(c,8);
-        add(c,txt("Automatically opens Map, identifies the vehicle and selects VW Bridge in Share. Screen recognition stays on your phone. Enable screenshot capability by turning Accessibility off and on after updating. Location sync pauses while locked unless dedicated bridge mode is enabled.",14,MUTED,false));space(c,8);
-        full(c,"Refresh vehicle location now",true,()->runQuick("location_read",-1));
-        addRefreshControls(c,RefreshKind.LOCATION);
-        add(c,txt("Manual fallback: Map → car → Share → VW Bridge.",13,MUTED,false));
-        full(c,"Open Volkswagen app to share",false,()->openVW());
-        full(c,"Paste vehicle location link",false,()->startActivity(new Intent(this,LocationShareActivity.class)));
-        space(body,12);
-        c=card("Offline test mode");
-        add(c,txt("No MQTT needed. Record up to 40 steps. Start on your home vehicle screen, open Climate, then tap Start. Check the step counter after each tap. If a tap is missed, use Tap select or Pick list. Steps lets you review, add waits and Back. Save, then run from the same starting screen.",14,MUTED,false));space(c,12);
-        full(c,"Inspect Volkswagen controls",true,()->{BridgeService s=service();if(s!=null)s.beginTeach(null);});
-        for(int i=0;i<Store.COMMANDS.length;i++){
-            final String cmd=Store.COMMANDS[i];
-            space(c,8);add(c,txt(Store.LABELS[i],16,INK,true));recipeStates[i]=txt("",13,MUTED,false);add(c,recipeStates[i]);recipeStates[i].setOnClickListener(v->review(cmd));space(c,6);
-            LinearLayout row=new LinearLayout(this);row.setOrientation(0);add(c,row);
-            Button teach=button("Record",false,()->{
-                BridgeService s=service();if(s!=null)new AlertDialog.Builder(this).setTitle("Record "+Store.label(cmd)).setMessage("vehicle_data".equals(cmd)?"Start on the usual VW home screen. Record navigation only. When the battery or range is visible, choose Data and select that exact number. Repeat on other screens, optionally record waits or Back. Save. The selected values are published immediately if MQTT is connected.":"Start from the usual VW home screen. Tap every required button in sequence, e.g. Climate then Start. Check that each increases the counter; otherwise use Tap select or Pick list. These are real vehicle actions. Save the finished routine.").setNegativeButton("Cancel",null).setPositiveButton("Start recording",(d,w)->s.beginTeach(cmd)).show();
-            });
-            Button run=button("Run test",true,()->{
-                BridgeService s=service();if(s==null)return;if(!store.available(cmd)){toast("Record this routine first.");return;}
-                new AlertDialog.Builder(this).setTitle("Run "+Store.label(cmd)+"?").setMessage("vehicle_data".equals(cmd)?"The VW app will read the dashboard/battery details automatically or navigate your saved read-only routine. No charging or climate actions.":"The real Volkswagen app will open. Start from the vehicle dashboard for built-in controls, or from the same screen used for recording. Controls will be clicked once; check the displayed response.").setNegativeButton("Cancel",null).setPositiveButton("Run",(d,w)->s.local(cmd)).show();
-            });
-            Button delete=button("Clear",false,()->new AlertDialog.Builder(this).setTitle("Clear saved routine?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,w)->{store.remove(cmd);update();}).show());
-            row.addView(teach,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(0,dp(48),1);spacing.leftMargin=dp(6);row.addView(run,spacing);LinearLayout.LayoutParams last=new LinearLayout.LayoutParams(0,dp(48),.8f);last.leftMargin=dp(6);row.addView(delete,last);
-        }
-        space(body,12);c=card("MQTT connection");
-        add(c,txt("Enter the details of your own MQTT broker. Test the login first, then connect to enable remote commands.",14,MUTED,false));space(c,8);
+        c=card("MQTT connection");
         mqttStatus=txt("",15,INK,true);add(c,mqttStatus);space(c,8);
+        c=expand(c,"Connection settings",!store.bool("remote",false)||store.get("broker","").isEmpty());
         String oldUri=store.get("broker","");String initialHost="";String initialPort="1883";boolean initialTls=false;
         try{java.net.URI prior=new java.net.URI(oldUri);if(prior.getHost()!=null){initialHost=prior.getHost();initialTls="ssl".equals(prior.getScheme());initialPort=prior.getPort()>0?String.valueOf(prior.getPort()):initialTls?"8883":"1883";}}catch(Exception ignored){}
         broker=field(c,"Broker IP address / hostname",initialHost,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
@@ -130,7 +54,7 @@ public class MainActivity extends Activity {
         password=field(c,"MQTT password","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setHint(store.get("secret","").isEmpty()?"Enter password":"Saved password (leave blank to keep)");
         tls=check(c,"Use TLS encryption (SSL)",initialTls);
-        add(c,txt("For a trusted local Mosquitto broker: usually port 1883, TLS off. For an encrypted broker: usually port 8883, TLS on. Enter no tcp:// or ssl:// prefix.",13,MUTED,false));
+        add(c,txt("Local broker: typically 1883 without TLS. Encrypted: typically 8883.",13,MUTED,false));
         tls.setOnCheckedChangeListener((v,checked)->{
             String n=port.getText().toString().trim();
             if(n.isEmpty()||checked&&n.equals("1883")||!checked&&n.equals("8883"))port.setText(checked?"8883":"1883");
@@ -143,36 +67,109 @@ public class MainActivity extends Activity {
         haRoot=field(c,"Discovery prefix",store.get("ha_root","homeassistant"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         haStatus=txt("",14,MUTED,false);add(c,haStatus);space(c,6);
         full(c,"Publish Home Assistant device",false,()->{BridgeService s=BridgeService.instance;if(s==null||s.mqtt==null||!s.mqtt.ready){toast("Use Save & connect and wait for MQTT connected first.");return;}if(!store.bool("ha_discovery",true)){toast("Enable Home Assistant discovery and save first.");return;}s.mqtt.publishDiscovery(true);update();});
-        add(c,txt("After connecting, VW Bridge appears under Home Assistant → MQTT → Devices. Battery, Range and last read timestamp appear as sensors. Climate and charging limit stay available while a command runs. Bridge busy and Ready for commands show execution status separately; dedicated phone mode can wake an unlocked-by-swipe phone automatically. Battery and climate automatic refresh switches and minute sliders also appear in HA. Numeric sensor states use whole numbers. If HA still adds decimals, set Display precision to 0 in that entity’s settings.",13,MUTED,false));
-        foreground=check(c,"Allow remote commands to open Volkswagen over other apps",store.bool("foreground",false));
-        add(c,txt("Connect enables remote commands for taught routines. With foreground launch off, queued commands wait for Volkswagen to be open unless dedicated bridge mode is enabled. Secure lock screens are never dismissed.",13,MUTED,false));space(c,10);
+        foreground=check(c,"Allow MQTT commands to open Volkswagen",store.bool("foreground",false));
+        space(c,8);
         full(c,"Save & connect",true,()->save());
         full(c,"Disconnect MQTT",false,()->{store.p.edit().putBoolean("remote",false).apply();BridgeService s=BridgeService.instance;if(s!=null)s.configureMqtt();update();toast("MQTT disconnected");});
-        add(c,txt("Commands: "+store.get("topic","vwbridge/id4")+"/command",13,MUTED,false));
-        space(body,12);c=card("Activity log");log=txt("",13,MUTED,false);log.setTextIsSelectable(true);add(c,log);space(c,8);
-        full(c,"Copy log",false,()->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("VW Bridge log",store.get("log","")));toast("Copied");});
-        full(c,"Clear log",false,()->{store.p.edit().remove("log").apply();update();});
+        space(body,12);
+        c=card("Automatic refresh");
+        add(c,txt("Set intervals here or in Home Assistant. Battery refresh includes charging data.",13,MUTED,false));
+        for(RefreshKind kind:RefreshKind.values())addRefreshControls(c,kind);
+        space(body,12);
+        c=card("Dedicated phone");
+        CheckBox screenMode=check(c,"Wake and lock screen automatically",store.bool(BridgeScreenMode.PREF,false));
+        screenModeStatus=txt("",13,MUTED,false);add(c,screenModeStatus);space(c,4);
+        screenMode.setOnCheckedChangeListener((v,checked)->{
+            if(checked&&!BridgeScreenMode.supported(this)){screenMode.setChecked(false);toast("Requires Android 9+ and no secure screen lock.");return;}
+            store.p.edit().putBoolean(BridgeScreenMode.PREF,checked).apply();
+            BridgeService svc=BridgeService.instance;
+            if(svc!=null&&svc.screenMode!=null){if(!checked)svc.screenMode.end(false);svc.screenMode.updateCpu();}
+            update();
+        });
+        add(c,txt("For a powered spare phone without a PIN or password.",13,MUTED,false));
+        space(body,12);
+        c=card("Diagnostics");
+        full(c,"Inspect Volkswagen controls",true,()->{BridgeService s=service();if(s!=null)s.beginTeach(null);});
+        LinearLayout test=expand(c,"Offline test mode",false);
+        add(test,txt("Run one action without MQTT. Commands affect the real car.",13,MUTED,false));space(test,6);
+        final String[] commands=Store.allCommands();
+        java.util.List<String> labels=new java.util.ArrayList<>();
+        for(String command:commands)labels.add(Store.label(command));
+        Spinner action=new Spinner(this);action.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));
+        action.setSelection(java.util.Arrays.asList(commands).indexOf("battery_range_read"));
+        add(test,action);space(test,6);
+        full(test,"Run selected test",true,()->runSelectedTest(commands[action.getSelectedItemPosition()]));
+        LinearLayout advanced=expand(test,"Saved routines & presets",false);
+        CheckBox preset=check(advanced,"Built-in VW climate layout (EN/NL)",store.bool("vw_preset",true));
+        preset.setOnCheckedChangeListener((v,checked)->store.p.edit().putBoolean("vw_preset",checked).apply());
+        CheckBox chargingPreset=check(advanced,"Built-in VW charging controls",store.bool("vw_charging_preset",true));
+        chargingPreset.setOnCheckedChangeListener((v,checked)->store.p.edit().putBoolean("vw_charging_preset",checked).apply());
+        add(advanced,txt("Select a routine to record, review or clear.",13,MUTED,false));
+        Spinner recipe=new Spinner(this);recipe.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Store.LABELS));add(advanced,recipe);
+        two(advanced,"Record",false,()->recordRoutine(Store.COMMANDS[recipe.getSelectedItemPosition()]),"Review / clear",false,()->manageRoutine(Store.COMMANDS[recipe.getSelectedItemPosition()]));
+        space(test,6);
+        full(test,"Paste vehicle location link",false,()->startActivity(new Intent(this,LocationShareActivity.class)));
+        if(Build.VERSION.SDK_INT>=30)full(advanced,"Test GPS touch delivery",false,()->startActivity(new Intent(this,TouchCalibrationActivity.class)));
+        LinearLayout readings=expand(c,"Last vehicle readings",false);
+        vehicleValues=txt("",15,INK,true);add(readings,vehicleValues);space(readings,8);
+        quickState=txt("",14,MUTED,false);add(readings,quickState);space(readings,8);
+        chargingValues=txt("",14,MUTED,false);add(readings,chargingValues);space(readings,8);
+        locationValues=txt("",14,MUTED,false);add(readings,locationValues);
+        LinearLayout activity=expand(c,"Activity log",false);
+        log=txt("",13,MUTED,false);log.setTextIsSelectable(true);add(activity,log);space(activity,8);
+        two(activity,"Copy log",false,()->{android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText("VW Bridge log",store.get("log","")));toast("Copied");},"Clear log",false,()->{store.p.edit().remove("log").apply();update();});
         update();
+    }
+    void two(LinearLayout l,String a,boolean primary,Runnable ra,String b,boolean secondPrimary,Runnable rb){
+        LinearLayout row=new LinearLayout(this);row.setOrientation(0);add(l,row);
+        row.addView(button(a,primary,ra),new LinearLayout.LayoutParams(0,dp(48),1));
+        LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,dp(48),1);right.leftMargin=dp(8);
+        row.addView(button(b,secondPrimary,rb),right);space(l,6);
+    }
+    LinearLayout expand(LinearLayout parent,String name,boolean open){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);
+        Button toggle=button(name+(open?"  ▴":"  ▾"),false,()->{});
+        toggle.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add(parent,toggle);space(parent,6);add(parent,content);space(parent,4);
+        content.setVisibility(open?View.VISIBLE:View.GONE);
+        toggle.setOnClickListener(v->{boolean show=content.getVisibility()!=View.VISIBLE;content.setVisibility(show?View.VISIBLE:View.GONE);toggle.setText(name+(show?"  ▴":"  ▾"));});
+        return content;
+    }
+    void runSelectedTest(String cmd){
+        if("climate_temperature".equals(cmd)){setClimateTemperature();return;}
+        if("charge_limit".equals(cmd)){
+            String[] limits={"50%","60%","70%","80%","90%","100%"};
+            new AlertDialog.Builder(this).setTitle("Test charging limit").setItems(limits,(d,i)->runQuick(cmd,50+10*i)).setNegativeButton("Cancel",null).show();return;
+        }
+        runQuick(cmd,-1);
+    }
+    void recordRoutine(String cmd){
+        BridgeService s=service();if(s==null)return;
+        new AlertDialog.Builder(this).setTitle("Record "+Store.label(cmd)).setMessage("Start from the usual VW screen. Record navigation and the intended action only. For data routines, select Data; for other routines check that every intended tap is recorded. Save when finished. Vehicle actions are real.").setNegativeButton("Cancel",null).setPositiveButton("Record",(d,w)->s.beginTeach(cmd)).show();
+    }
+    void manageRoutine(String cmd){
+        int count=store.recipe(cmd).length();
+        new AlertDialog.Builder(this).setTitle(Store.label(cmd)).setMessage(count+" saved steps"+(store.automatic(cmd)?" · built-in controls enabled":"")).setNegativeButton("Close",null).setNeutralButton("Review",(d,w)->review(cmd)).setPositiveButton("Clear",(d,w)->new AlertDialog.Builder(this).setTitle("Clear saved routine?").setNegativeButton("Cancel",null).setPositiveButton("Clear",(dd,ww)->{store.remove(cmd);update();}).show()).show();
     }
     void addRefreshControls(LinearLayout card,RefreshKind kind){
         RefreshUi ui=new RefreshUi(card,kind);refreshUis.put(kind,ui);
     }
     final class RefreshUi {
-        final RefreshKind kind; final CheckBox enabled,launch;final SeekBar interval;final TextView intervalLabel,state;
+        final RefreshKind kind; final CheckBox enabled,launch;final SeekBar interval;final TextView intervalLabel,state;final LinearLayout options;
         boolean syncing,dragging;
         RefreshUi(LinearLayout c,RefreshKind k){
             kind=k;space(c,8);
             enabled=check(c,k.label+" automatic refresh",store.refreshEnabled(k));
-            intervalLabel=txt(ChargingRefreshSchedule.label(store.refreshMinutes(k)),15,INK,true);add(c,intervalLabel);
+            options=new LinearLayout(MainActivity.this);options.setOrientation(1);add(c,options);
+            intervalLabel=txt(ChargingRefreshSchedule.label(store.refreshMinutes(k)),14,INK,true);add(options,intervalLabel);
             interval=new SeekBar(MainActivity.this);interval.setMax(60);interval.setMin(1);interval.setProgress(store.refreshMinutes(k));
             interval.setContentDescription(k.label+" refresh interval in minutes");
-            interval.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));interval.setThumbTintList(android.content.res.ColorStateList.valueOf(TEAL));add(c,interval);
-            LinearLayout endpoints=new LinearLayout(MainActivity.this);endpoints.setOrientation(LinearLayout.HORIZONTAL);add(c,endpoints);
+            interval.setProgressTintList(android.content.res.ColorStateList.valueOf(TEAL));interval.setThumbTintList(android.content.res.ColorStateList.valueOf(TEAL));add(options,interval);
+            LinearLayout endpoints=new LinearLayout(MainActivity.this);endpoints.setOrientation(LinearLayout.HORIZONTAL);add(options,endpoints);
             TextView min=txt("1 min",12,MUTED,false),max=txt("60 min",12,MUTED,false);max.setGravity(Gravity.END);
             endpoints.addView(min,new LinearLayout.LayoutParams(0,-2,1));endpoints.addView(max,new LinearLayout.LayoutParams(0,-2,1));
-            launch=check(c,"Open Volkswagen automatically for "+k.label.toLowerCase(java.util.Locale.ROOT)+" refresh",store.bool(k.launchPref(),false));
-            state=txt("",13,MUTED,false);add(c,state);
-            add(c,txt("Also configurable in Home Assistant. Reads pause while busy or locked unless dedicated bridge mode is enabled. Automatic checks may switch between known VW popups; opening VW over other apps requires the local toggle above or dedicated bridge mode.",13,MUTED,false));
+            launch=check(options,"Open Volkswagen automatically",store.bool(k.launchPref(),false));
+            state=txt("",13,MUTED,false);add(options,state);
+
             enabled.setOnCheckedChangeListener((v,checked)->{if(!syncing){store.p.edit().putBoolean(k.enabledPref(),checked).apply();update(BridgeService.instance);}});
             launch.setOnCheckedChangeListener((v,checked)->{if(!syncing)store.p.edit().putBoolean(k.launchPref(),checked).apply();});
             interval.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -188,7 +185,7 @@ public class MainActivity extends Activity {
         void update(BridgeService service){
             syncing=true;
             try{
-                boolean on=store.refreshEnabled(kind);enabled.setChecked(on);launch.setChecked(store.bool(kind.launchPref(),false));launch.setEnabled(on);
+                boolean on=store.refreshEnabled(kind);enabled.setChecked(on);options.setVisibility(on?View.VISIBLE:View.GONE);launch.setChecked(store.bool(kind.launchPref(),false));launch.setEnabled(on);
                 // Interval can be set before enabling, including via HA.
                 if(!dragging){int minutes=store.refreshMinutes(kind);interval.setProgress(minutes);intervalLabel.setText(ChargingRefreshSchedule.label(minutes));}
                 state.setText(service!=null?service.refreshStatus(kind):on?"Enable Accessibility to sync":"Automatic refresh off");
@@ -211,7 +208,7 @@ public class MainActivity extends Activity {
         BridgeService s=service();if(s==null)return;
         if(!store.available(cmd)){toast("Enable the built-in layout or record a routine first.");return;}
         String question="charge_limit".equals(cmd)?"Set Volkswagen charging limit to "+limit+"%?":Store.label(cmd)+"?";
-        new AlertDialog.Builder(this).setTitle(question).setMessage("Opens the real VW app. The phone must stay unlocked. Use the vehicle dashboard as the starting screen. Close any unsaved Settings edits first.").setNegativeButton("Cancel",null).setPositiveButton("Run",(d,w)->{if("location_read".equals(cmd)&&android.os.Build.VERSION.SDK_INT>=30)startActivity(new Intent(this,TouchCalibrationActivity.class));else s.local(cmd,limit);}).show();
+        new AlertDialog.Builder(this).setTitle(question).setMessage("Opens the real VW app. The phone must stay unlocked. Use the vehicle dashboard as the starting screen. Close any unsaved Settings edits first.").setNegativeButton("Cancel",null).setPositiveButton("Run",(d,w)->{s.local(cmd,limit);}).show();
     }
     private void openVW(){Intent i=getPackageManager().getLaunchIntentForPackage(Store.VW);if(i==null)toast("Install the official EU Volkswagen app first.");else startActivity(i);}
     EditText field(LinearLayout c,String label,String initial,int type){space(c,8);add(c,txt(label,13,INK,true));EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setText(initial);e.setTextSize(15);add(c,e);return e;}
@@ -270,7 +267,7 @@ public class MainActivity extends Activity {
     void update(){
         if(status==null)return;
         BridgeService s=BridgeService.instance;
-        status.setText((s!=null?"● Accessibility enabled":"○ Accessibility not connected")+"\n"+(s!=null?s.summary():"MQTT inactive"));
+        status.setText((s!=null?"● Accessibility enabled":"○ Accessibility not connected")+(s==null?"":s.teaching?" · Inspecting":s.running!=null?"\nRunning: "+Store.label(s.running.cmd):" · Idle"));
         if(screenModeStatus!=null){
             screenModeStatus.setText(s!=null&&s.screenMode!=null?s.screenMode.status():store.bool(BridgeScreenMode.PREF,false)?"Enable Accessibility to use automatic screen control":"Off");
         }
@@ -289,7 +286,6 @@ public class MainActivity extends Activity {
                 haStatus.setText(ds);haStatus.setTextColor(ds.startsWith("Home Assistant discovery published")?TEAL:MUTED);
             }
         }
-        for(int i=0;i<recipeStates.length;i++)if(recipeStates[i]!=null){int n=store.recipe(Store.COMMANDS[i]).length();recipeStates[i].setText(store.automatic(Store.COMMANDS[i])?("Built-in VW layout"+(n>0?" · "+n+" saved fallback steps":"")):n>0?n+" saved step"+(n==1?"":"s")+" · tap to review":"Not recorded");}
         if(quickState!=null){
             org.json.JSONObject state=store.reading("climate"),lim=store.reading("charge_limit_percent"),temp=store.reading("climate_target_c");
             quickState.setText("Climate: "+(state.has("value")?(state.optInt("value")==1?"On":"Off"):"Not read")+"\nCharging limit: "+(lim.has("value")?lim.optInt("value")+"%":"Not read")+(temp.has("value")?"\nTarget: "+VehicleTelemetry.format(temp.optDouble("value"))+" °C":""));
@@ -312,7 +308,12 @@ public class MainActivity extends Activity {
             StringBuilder v=new StringBuilder();for(String key:VehicleTelemetry.KEYS){org.json.JSONObject reading=store.reading(key);v.append(VehicleTelemetry.label(key)).append(": ");
                 if(reading.has("value")){v.append(VehicleTelemetry.displayWhole(reading.optDouble("value"))).append(" ").append(VehicleTelemetry.unit(key));long time=reading.optLong("timestamp");if(time>0)v.append("  ·  ").append(new java.text.SimpleDateFormat("dd MMM HH:mm",java.util.Locale.getDefault()).format(new java.util.Date(time)));}
                 else v.append("Not read yet");v.append("\n");
-            }vehicleValues.setText(v.toString().trim());
+            }
+            org.json.JSONObject odo=store.reading(VwOdometer.STORAGE);
+            v.append("Odometer: ").append(odo.has("value")?VehicleTelemetry.displayWhole(odo.optDouble("value"))+" km":"Not read yet");
+            if(odo.has("timestamp"))v.append("  ·  ").append(new java.text.SimpleDateFormat("dd MMM HH:mm",java.util.Locale.getDefault()).format(new java.util.Date(odo.optLong("timestamp"))));
+            if(odo.has("vw_report_sync"))v.append("\n").append(odo.optString("vw_report_sync"));
+            vehicleValues.setText(v.toString().trim());
         }
         if(locationValues!=null){
             org.json.JSONObject location=store.reading(LocationShare.KEY);

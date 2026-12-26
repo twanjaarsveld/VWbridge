@@ -6,7 +6,8 @@ import java.math.BigDecimal;
 enum RefreshKind {
     BATTERY("battery","Battery","charging_read","auto_charge"),
     CLIMATE("climate","Climate","climate_read","auto_climate"),
-    LOCATION("location","Location","location_read","auto_location");
+    LOCATION("location","Location","location_read","auto_location"),
+    ODOMETER("odometer","Odometer","odometer_read","auto_odometer");
     final String key,label,command,pref;
     RefreshKind(String key,String label,String command,String pref){this.key=key;this.label=label;this.command=command;this.pref=pref;}
     String enabledPref(){return pref+"_refresh";}

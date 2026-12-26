@@ -8,8 +8,9 @@ final class VwMapVision {
     static final int WIDTH=626;
     enum Action { SHARE, CAR, PIN, OTHER_PANEL, NONE }
     static final class Hit {
-        final Action action;final int x,y;final double score,scale;
-        Hit(Action a,int x,int y,double s,double scale){action=a;this.x=x;this.y=y;score=s;this.scale=scale;}
+        final Action action;final int x,y;final double score,scale;final boolean iconOnly;
+        Hit(Action a,int x,int y,double s,double scale){this(a,x,y,s,scale,false);}
+        Hit(Action a,int x,int y,double s,double scale,boolean iconOnly){action=a;this.x=x;this.y=y;score=s;this.scale=scale;this.iconOnly=iconOnly;}
         boolean close(Hit other){return other!=null&&action==other.action&&Math.abs(x-other.x)<12&&Math.abs(y-other.y)<12;}
     }
     static final class Frame {
@@ -32,6 +33,18 @@ final class VwMapVision {
                 }
             }
             dark=d.toArray(new int[0][]);bright=b.toArray(new int[0][]);
+        }
+        // Isolate only the localized button pictogram, excluding its text.
+        Mask(Mask source,int left,int top,int right,int bottom){
+            step=source.step;w=right-left;h=bottom-top;
+            int cx=(left+right)/2,cy=(top+bottom)/2;
+            dark=crop(source.dark,left,top,right,bottom,cx,cy);
+            bright=crop(source.bright,left,top,right,bottom,cx,cy);
+        }
+        static int[][] crop(int[][] a,int l,int t,int r,int b,int x,int y){
+            List<int[]> result=new ArrayList<>();
+            for(int[] p:a)if(p[0]>=l&&p[0]<=r&&p[1]>=t&&p[1]<=b)result.add(new int[]{p[0]-x,p[1]-y});
+            return result.toArray(new int[0][]);
         }
     }
     static final Mask CAR=new Mask(2,
@@ -194,7 +207,10 @@ final class VwMapVision {
         "... ##### ...",
         ".............",
         ".............");
+    static final Mask SHARE_ICON=new Mask(SHARE,-50,-15,-24,15);
+    static final Mask ROUTE_ICON=new Mask(ROUTE,-50,-15,-22,15);
     static final double[] SCALES={1,.9,1.1,.8,1.2,.7,1.35,1.5};
+    static final double[] SHARE_SCALES={1,.9,1.1,.8,1.2,.7,1.35,1.5,.6,.5,.42};
     // Score dark and bright points separately, so a plain white/black box cannot match.
     static double score(Frame f,Mask m,int x,int y,double scale,boolean coarse){
         int dx=(int)Math.ceil(m.w*scale/2),dy=(int)Math.ceil(m.h*scale/2);
@@ -218,10 +234,13 @@ final class VwMapVision {
         return (.58*dark+.42*white);
     }
     static Hit find(Frame f,Mask m,Action action,int l,int t,int r,int b,double min){
+        return find(f,m,action,l,t,r,b,min,SCALES);
+    }
+    static Hit find(Frame f,Mask m,Action action,int l,int t,int r,int b,double min,double[] scales){
         List<Hit> near=new ArrayList<>();
         t=Math.max(0,t);b=Math.min(f.h,b);l=Math.max(0,l);r=Math.min(f.w,r);
         // Keep only a handful of plausible clusters for full-resolution refinement.
-        for(double scale:SCALES){
+        for(double scale:scales){
             for(int y=t;y<b;y+=3)for(int x=l;x<r;x+=3){
                 double c=score(f,m,x,y,scale,true);
                 if(c<.67)continue;
@@ -296,6 +315,33 @@ final class VwMapVision {
         }
         return parked>=.74&&battery>=.75;
     }
+    /** Locale-independent fallback ONLY after the bridge tapped the vehicle marker.
+     * Requires selected vehicle pin, the vehicle battery pictogram and two distinct
+     * Route/Share icons on the same bottom row. Never accept a generic POI pair. */
+    static Hit localizedVehicleShare(Frame f,int navY){
+        Hit share=find(f,SHARE_ICON,Action.SHARE,(int)(f.w*.18),Math.max((int)(navY*.70),navY-150),(int)(f.w*.80),navY-10,.86,SHARE_SCALES);
+        if(share==null)return null;
+        double scale=share.scale;
+        int left=Math.max(8,share.x-(int)(240*scale)),right=share.x-(int)(80*scale);
+        double routeScore=0;int routeX=0;
+        for(int x=left;x<right;x++)for(int dy=-5;dy<=5;dy++){
+            double c=score(f,ROUTE_ICON,x,share.y+dy,scale,false);
+            if(c>routeScore){routeScore=c;routeX=x;}
+        }
+        if(routeScore<.84)return null;
+        // Both glyphs must be in the actual outlined/filled button interiors.
+        if(f.gray(share.x+(int)(25*scale),share.y-(int)(17*scale))<185||
+           f.gray(routeX+(int)(25*scale),share.y-(int)(17*scale))>130)return null;
+        Hit battery=find(f,BATTERY_ICON,Action.SHARE,Math.max(3,routeX-(int)(65*scale)),
+            Math.max((int)(navY*.50),share.y-(int)(170*scale)),routeX+(int)(18*scale),share.y-(int)(35*scale),.83,SHARE_SCALES);
+        if(battery==null||Math.abs(battery.scale-scale)>.26)return null;
+        // Require the selected white car marker (not the dark unselected car).
+        // It must be on the map above the battery row, not a nearby charger.
+        Hit selected=find(f,PIN,Action.PIN,(int)(f.w*.26),(int)(navY*.08),(int)(f.w*.74),
+            Math.min(battery.y-(int)(35*scale),(int)(navY*.80)),.86,SHARE_SCALES);
+        if(selected==null)return null;
+        return new Hit(Action.SHARE,share.x,share.y,Math.min(share.score,routeScore),scale,true);
+    }
     static Hit vehicleShare(Frame f,int navY){
         Hit h=share(f,navY);return vehiclePanel(f,h)?h:null;
     }
@@ -305,6 +351,17 @@ final class VwMapVision {
         Hit b=find(f,PIN,Action.PIN,(int)(f.w*.32),(int)(navY*.16),(int)(f.w*.68),(int)(navY*.78),.84);
         if(a!=null&&b!=null&&!a.close(b)&&Math.abs(a.score-b.score)<.05)return null;
         return a==null?b:b==null||a.score>b.score?a:b;
+    }
+    static Hit detectRecenterFirst(Frame f,int navY,boolean allowCar,boolean allowPin){
+        return detectRecenterFirst(f,navY,allowCar,allowPin,false);
+    }
+    static Hit detectRecenterFirst(Frame f,int navY,boolean allowCar,boolean allowPin,boolean afterMarker){
+        Hit result=detect(f,navY,allowCar,allowPin);
+        if(afterMarker&&(result==null||result.action!=Action.SHARE)){
+            Hit localized=localizedVehicleShare(f,navY);if(localized!=null)return localized;
+        }
+        if(result!=null&&result.action==Action.PIN&&allowCar){Hit recenter=car(f,navY);if(recenter!=null)return recenter;}
+        return result;
     }
     static Hit detect(Frame f,int navY,boolean allowCar,boolean allowPin){
         if(f.w!=WIDTH||navY<f.h*.45||navY>f.h)return null;

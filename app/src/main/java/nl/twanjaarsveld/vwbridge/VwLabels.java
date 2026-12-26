@@ -24,6 +24,9 @@ final class VwLabels {
         new Rule("voertuignaam|autonaam|naam van de auto|naam van het voertuig|naam auto|naam voertuig","vehicle name"),
         new Rule("gereduceerde ac[- ]laadstroom|verlaagde ac[- ]laadstroom|verminderde ac[- ]laadstroom|lagere ac[- ]laadstroom|ac[- ]laadstroom verlagen|ac[- ]laadstroom beperken|ac[- ]laadstroom reduceren","reduced ac charging current"),
         new Rule("geoptimaliseerd accugebruik|geoptimaliseerd gebruik van de accu|accugebruik optimaliseren|accugebruik geoptimaliseerd|optimaal accugebruik|geoptimaliseerd gebruik accu","optimised battery use"),
+        new Rule("laaddoel bereikt|laadlimiet bereikt|doellaadniveau bereikt|gewenst laadniveau bereikt|doel(?:laadniveau)? is bereikt","target charge level reached"),
+        new Rule("conserveringsladen|instandhoudingsladen|onderhoudsladen|behoudsladen|conserverend laden|instandhouding(?:s)?laden","conservation charging"),
+        new Rule("laadkabel niet aangesloten|geen laadkabel aangesloten","charging cable not connected"),
         new Rule("laadgrens|laadlimiet|laadlimiet van de accu|laaddoel|doellaadniveau","charge limit"),
         new Rule("(?:accu )?(?:opladen|laden) tot(?: maximaal| en met)?|maximaal laadniveau","charging up to"),
         new Rule("laadkabel aansluiten|sluit (?:de |een )?laadkabel aan|laadkabel verbinden|verbind (?:de |een )?laadkabel","connect charging cable"),
@@ -64,7 +67,7 @@ final class VwLabels {
         new Rule("uren|uur","hours"),
         new Rule("knop","button")
     };
-    static final Pattern DUTCH=Pattern.compile("(?i)[\\p{L}]*?(?:klimatiser|klimaatregeling|actieradius|accu|batterij|laad|opladen|opgeladen|geladen|\\bladen\\b|autonaam|voertuignaam|naam van de auto|naam van het voertuig|naam auto|naam voertuig|instellingen|vertrektijd|digitale extra|details inzien|details bekijken|details weergeven|details openen|ruitverwarming|opslaan|procent|kilometer per uur|\\buur\\b|\\buren\\b|\\bminuut\\b|\\bminuten\\b|\\buit\\b|\\baan\\b|\\bstarten\\b|\\bstoppen\\b|\\bknop\\b|\\bgebruikers\\b|\\bairconditioning\\b)");
+    static final Pattern DUTCH=Pattern.compile("(?i)[\\p{L}]*?(?:klimatiser|klimaatregeling|actieradius|accu|batterij|conserveringsladen|instandhoudingsladen|onderhoudsladen|behoudsladen|instandhoudingladen|laad|opladen|opgeladen|geladen|\\bladen\\b|autonaam|voertuignaam|naam van de auto|naam van het voertuig|naam auto|naam voertuig|instellingen|vertrektijd|digitale extra|details inzien|details bekijken|details weergeven|details openen|ruitverwarming|opslaan|procent|kilometer per uur|\\buur\\b|\\buren\\b|\\bminuut\\b|\\bminuten\\b|\\buit\\b|\\baan\\b|\\bstarten\\b|\\bstoppen\\b|\\bknop\\b|\\bgebruikers\\b|\\bairconditioning\\b)");
     static String canonical(String text){
         String t=text==null?"":text.toLowerCase(Locale.ROOT).replaceAll("[\\s\\u00a0\\u202f]+"," ").trim();
         if(t.isEmpty()||!DUTCH.matcher(t).find())return t;

@@ -59,3 +59,6 @@ Compile RefreshKind.java with the other fixtures. ChargingRefreshSmoke verifies 
 
 ### 0.6.14 duration regression
 ChargingSmoke checks a bare HH:mm value in the known charging stats row with partial spoken minutes, resource ID bounds, split hours and minutes, varied spoken punctuation, zero-hour and multi-digit times, invalid and conflicting durations, unrelated departure clocks and the unchanged numeric MQTT minute payload.
+
+### 0.6.23
+The smoke runner includes new charging-state, retained MQTT queue and GPS label/geometry regressions. Confirm actual taps, display behavior and MQTT updates on your physical phone and broker.

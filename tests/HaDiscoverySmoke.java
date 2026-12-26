@@ -13,16 +13,17 @@ public final class HaDiscoverySmoke {
     public static void main(String[] args)throws Exception{
         HomeAssistantDiscovery h=new HomeAssistantDiscovery("vwbridge_test","homeassistant","vwbridge/id4","session123");
         Map<String,String> commands=new LinkedHashMap<>();
-        commands.put("climate_start","Start climate");commands.put("climate_stop","Stop climate");commands.put("charging_start","Start charging");commands.put("charging_stop","Stop charging");commands.put("status_read","Read status");commands.put("vehicle_data","Refresh vehicle data");
-        Set<String> trained=new HashSet<>(Arrays.asList("climate_start","charging_stop","vehicle_data"));
+        commands.put("climate_start","Start climate");commands.put("climate_stop","Stop climate");commands.put("charging_start","Start charging");commands.put("charging_stop","Stop charging");commands.put("status_read","Read status");commands.put("vehicle_data","Refresh vehicle data");commands.put("odometer_read","Refresh odometer");
+        Set<String> trained=new HashSet<>(Arrays.asList("climate_start","charging_stop","vehicle_data","odometer_read"));
         Map<String,String> data=h.messages(commands,trained,true,true);
-        require(data.size()==32,"existing discovery topics, GPS tracker, location schedule controls and phone voltage");
+        require(data.size()==35,"existing discovery topics, GPS tracker, location schedule controls and phone voltage");
         for(int i=0;i<VwChargingReading.KEYS.length;i++){
             JSONObject sensor=new JSONObject(data.get("homeassistant/sensor/vwbridge_test/"+VwChargingReading.KEYS[i]+"/config"));
             require(sensor.getString("unit_of_measurement").equals(VwChargingReading.UNITS[i])&&sensor.getString("device_class").equals(VwChargingReading.CLASSES[i]),"typed charging metric "+VwChargingReading.KEYS[i]);
             require(sensor.getInt("suggested_display_precision")==0,"whole display: "+VwChargingReading.KEYS[i]);
         }
-        require(data.get(h.configTopic("sensor","odometer_km")).isEmpty(),"old retained odometer discovery is deleted");
+        JSONObject odo=new JSONObject(data.get(h.configTopic("sensor","odometer_km")));
+        require("total_increasing".equals(odo.getString("state_class"))&&"km".equals(odo.getString("unit_of_measurement")),"odometer is a cumulative kilometre sensor");
         for(RefreshKind k:RefreshKind.values()){
             JSONObject sw=new JSONObject(data.get(h.configTopic("switch",k.enabledKey())));
             JSONObject number=new JSONObject(data.get(h.configTopic("number",k.minutesKey())));

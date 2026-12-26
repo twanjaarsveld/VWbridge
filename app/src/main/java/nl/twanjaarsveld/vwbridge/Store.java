@@ -16,9 +16,9 @@ final class Store {
     static final String[] LABELS = {"Start climate","Stop climate","Start charging","Stop charging","Read status","Refresh vehicle data"};
     final SharedPreferences p;
     Store(Context c){p=c.getSharedPreferences("bridge",Context.MODE_PRIVATE);}
-    static boolean validCommand(String s){return Arrays.asList(COMMANDS).contains(s)||"charge_limit".equals(s)||"charge_limit_read".equals(s)||"climate_read".equals(s)||"climate_temperature".equals(s)||"battery_range_read".equals(s)||"charging_read".equals(s)||"location_read".equals(s);}
+    static boolean validCommand(String s){return Arrays.asList(COMMANDS).contains(s)||"charge_limit".equals(s)||"charge_limit_read".equals(s)||"climate_read".equals(s)||"climate_temperature".equals(s)||"battery_range_read".equals(s)||"charging_read".equals(s)||"location_read".equals(s)||"odometer_read".equals(s);}
     boolean automatic(String cmd){
-        return ("location_read".equals(cmd)&&VwLocationAuto.supported())||"charging_read".equals(cmd)||"battery_range_read".equals(cmd)||"charge_limit".equals(cmd)||"charge_limit_read".equals(cmd)||"climate_read".equals(cmd)||("climate_temperature".equals(cmd)&&tempSupported())
+        return "odometer_read".equals(cmd)||("location_read".equals(cmd)&&VwLocationAuto.supported())||"charging_read".equals(cmd)||"battery_range_read".equals(cmd)||"charge_limit".equals(cmd)||"charge_limit_read".equals(cmd)||"climate_read".equals(cmd)||("climate_temperature".equals(cmd)&&tempSupported())
             ||(("charging_start".equals(cmd)||"charging_stop".equals(cmd))&&bool("vw_charging_preset",true))
             ||(("climate_start".equals(cmd)||"climate_stop".equals(cmd))&&bool("vw_preset",true))
             ||("vehicle_data".equals(cmd)&&!hasActiveMetricRecipe());
@@ -29,14 +29,14 @@ final class Store {
         return false;
     }
     boolean available(String cmd){return validCommand(cmd)&&(automatic(cmd)||recipe(cmd).length()>0);}
-    static String[] allCommands(){String[] a=Arrays.copyOf(COMMANDS,COMMANDS.length+7);a[COMMANDS.length]="charge_limit_read";a[COMMANDS.length+1]="charge_limit";a[COMMANDS.length+2]="climate_read";a[COMMANDS.length+3]="climate_temperature";a[COMMANDS.length+4]="battery_range_read";a[COMMANDS.length+5]="charging_read";a[COMMANDS.length+6]="location_read";return a;}
+    static String[] allCommands(){String[] a=Arrays.copyOf(COMMANDS,COMMANDS.length+8);a[COMMANDS.length]="charge_limit_read";a[COMMANDS.length+1]="charge_limit";a[COMMANDS.length+2]="climate_read";a[COMMANDS.length+3]="climate_temperature";a[COMMANDS.length+4]="battery_range_read";a[COMMANDS.length+5]="charging_read";a[COMMANDS.length+6]="location_read";a[COMMANDS.length+7]="odometer_read";return a;}
     boolean observedTempRange(){double min=p.getInt("temp_min_half",0)/2.0,max=p.getInt("temp_max_half",0)/2.0;return max>min&&min>=10&&max<=35;}
     boolean tempSupported(){return observedTempRange()||bool("vw_preset",true);}
     double tempMin(){return observedTempRange()?p.getInt("temp_min_half",0)/2.0:VwTemperatureWheel.DEFAULT_MIN;}
     double tempMax(){return observedTempRange()?p.getInt("temp_max_half",0)/2.0:VwTemperatureWheel.DEFAULT_MAX;}
     void tempRange(float min,float max){p.edit().putInt("temp_min_half",Math.round(min*2)).putInt("temp_max_half",Math.round(max*2)).apply();}
     boolean refreshEnabled(RefreshKind k){return bool(k.enabledPref(),false);}
-    int refreshMinutes(RefreshKind k){return ChargingRefreshSchedule.limit(p.getInt(k.minutesPref(),ChargingRefreshSchedule.DEFAULT_MINUTES));}
+    int refreshMinutes(RefreshKind k){return ChargingRefreshSchedule.limit(p.getInt(k.minutesPref(),k==RefreshKind.ODOMETER?60:ChargingRefreshSchedule.DEFAULT_MINUTES));}
     boolean refreshLaunch(RefreshKind k){return refreshEnabled(k)&&bool(k.launchPref(),false);}
     void setRefresh(RefreshKind.Change c){
         SharedPreferences.Editor e=p.edit();
@@ -44,7 +44,7 @@ final class Store {
         if(c.minutes!=null)e.putInt(c.kind.minutesPref(),c.minutes);
         e.apply();
     }
-    static String label(String s){if("location_read".equals(s))return "Refresh vehicle location";if("charging_read".equals(s))return "Refresh charging data";if("battery_range_read".equals(s))return "Refresh battery / range";if("climate_read".equals(s))return "Refresh climate";if("climate_temperature".equals(s))return "Climate target temperature";if("charge_limit".equals(s))return "Charging limit";if("charge_limit_read".equals(s))return "Read charging limit";int i=Arrays.asList(COMMANDS).indexOf(s);return i<0?s:LABELS[i];}
+    static String label(String s){if("odometer_read".equals(s))return "Refresh odometer";if("location_read".equals(s))return "Refresh vehicle location";if("charging_read".equals(s))return "Refresh charging data";if("battery_range_read".equals(s))return "Refresh battery / range";if("climate_read".equals(s))return "Refresh climate";if("climate_temperature".equals(s))return "Climate target temperature";if("charge_limit".equals(s))return "Charging limit";if("charge_limit_read".equals(s))return "Read charging limit";int i=Arrays.asList(COMMANDS).indexOf(s);return i<0?s:LABELS[i];}
     String get(String key,String def){return p.getString(key,def);}
     boolean bool(String key,boolean def){return p.getBoolean(key,def);}
     JSONArray recipe(String id){try{return new JSONArray(get("recipe_"+id,"[]"));}catch(Exception e){return new JSONArray();}}

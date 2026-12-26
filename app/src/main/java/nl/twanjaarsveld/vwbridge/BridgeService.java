@@ -310,7 +310,7 @@ public class BridgeService extends AccessibilityService {
         if(r!=null)try{
             if(authScreen(r))waiting="Waiting for login to finish";
             else try(VwAutoControls.Screen s=new VwAutoControls.Screen(r)){
-                if(!(k==RefreshKind.LOCATION?VwLocationAuto.safeScreen(s):s.safeScheduledRefresh(k)))waiting="Waiting for vehicle dashboard";
+                if(!(k==RefreshKind.LOCATION?VwLocationAuto.safeScreen(s):k==RefreshKind.ODOMETER?VwOdometerFlow.safe(s):s.safeScheduledRefresh(k)))waiting="Waiting for vehicle dashboard";
             }
         }finally{r.recycle();}
         if(waiting!=null){refreshWaiting.put(k,waiting);schedule.defer(elapsed);return false;}
@@ -452,6 +452,7 @@ public class BridgeService extends AccessibilityService {
         clearChoices();lastManualKey="";lastRecordedAt=0;suppressManualUntil=0;
         overlayBottom=false;recordingHint="vehicle_data".equals(cmd)?"Navigate through VW, then use Data to select values.":"Tap VW buttons. Check each recorded step.";
         teaching=true;inspect=cmd==null;teachCommand=cmd;teachingSteps=new JSONArray();teachExpiry=System.currentTimeMillis()+300000;
+        if(inspect)mapHierarchy(true);
         store.log(inspect?"Opening local inspector":"Teaching "+Store.label(cmd));
         if(!launchVW())endTeach(false);
     }
@@ -472,6 +473,7 @@ public class BridgeService extends AccessibilityService {
             }
             store.recipe(teachCommand,teachingSteps);store.log("Saved "+Store.label(teachCommand)+": "+teachingSteps.length()+" steps");Toast.makeText(this,"Routine saved",Toast.LENGTH_SHORT).show();
         }else store.log(inspect?"Inspector closed":"Teaching cancelled");
+        if(inspect)mapHierarchy(false);inspect=false;
         teaching=false;picker=false;teachCommand=null;teachingSteps=null;clearChoices();hideOverlay();
         if(save){try{Intent i=new Intent(this,MainActivity.class);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);startActivity(i);}catch(Exception ignored){}}
     }
@@ -705,6 +707,14 @@ public class BridgeService extends AccessibilityService {
         }}finally{release(all);}
         return hits.size()==1?hits.values().iterator().next():null;
     }
+    void saveOdometer(long distance,String sourceAge){
+        try{
+            JSONObject v=VehicleTelemetry.reading(distance,System.currentTimeMillis());
+            if(!sourceAge.isEmpty())v.put("vw_report_sync",sourceAge);
+            store.reading(VwOdometer.STORAGE,v);
+            if(mqtt!=null)mqtt.chargingField(VwOdometer.KEY,v);
+        }catch(Exception ignored){}
+    }
     void saveMetric(String metric,double value){
         if("odometer_km".equals(metric))return;
         try{
@@ -727,7 +737,33 @@ public class BridgeService extends AccessibilityService {
         saveChargingField("charging_status",capitalize(r.status),now);
         saveChargingField("charging_mode",capitalize(r.mode),now);
         saveChargingField("charging_active",r.active==null?null:(r.active?"ON":"OFF"),now);
-        if(mqtt!=null)mqtt.publish("telemetry/charging_last_update",java.time.Instant.ofEpochMilli(now).toString(),true);
+        if(mqtt!=null)mqtt.chargingLastUpdate(java.time.Instant.ofEpochMilli(now).toString());
+    }
+    void saveDashboardCharging(VwChargingReading.DashboardState r){
+        if(!r.recognized)return;
+        long now=System.currentTimeMillis();Boolean active=VwChargingReading.active(r.status);
+        String old=store.reading("charging_active").optString("value","");
+        saveChargingField("charging_status",capitalize(r.status),now);
+        saveChargingField("charging_active",active==null?null:active?"ON":"OFF",now);
+        if(Boolean.FALSE.equals(active)){
+            saveChargingField("charging_power_kw",0,now);saveChargingField("charging_speed_kmh",0,now);
+            saveChargingField("charging_remaining_min",VwChargingReading.targetReached(r.status)?0:null,now);
+        }else if(active==null||!"ON".equals(old)){
+            // Never reuse readings from a previous charging session.
+            for(String key:VwChargingReading.KEYS)saveChargingField(key,null,now);
+        }
+        if(mqtt!=null)mqtt.chargingLastUpdate(java.time.Instant.ofEpochMilli(now).toString());
+        lastChargingSignature="";
+    }
+    void chargingDetailsUnavailable(boolean dashboardStateKnown){
+        long now=System.currentTimeMillis();
+        if(!dashboardStateKnown){
+            saveChargingField("charging_status",null,now);saveChargingField("charging_active",null,now);
+        }
+        if(!dashboardStateKnown||!"OFF".equals(store.reading("charging_active").optString("value")))
+            for(String key:VwChargingReading.KEYS)saveChargingField(key,null,now);
+        if(mqtt!=null)mqtt.chargingLastUpdate(java.time.Instant.ofEpochMilli(now).toString());
+        lastChargingSignature="";
     }
     static String capitalize(String s){return s==null||s.isEmpty()?s:Character.toUpperCase(s.charAt(0))+s.substring(1);}
     void saveChargingField(String metric,Object value,long now){

@@ -24,13 +24,15 @@ final class VwLocationAuto {
     long deadline,next,shareGateUntil;
     boolean screenshotPending,tabClicked,closedSheet,carTapped,pinTapped,returnClicked;
     boolean gesturePending,preferWindow,loggedGeometry,shareRetryOnly;
-    int scrolls,chooserId=-1,frames,misses,tapFailures,captureFailures,pinAttempts,postTapMisses,otherPanelsClosed,shareAttempts;
-    long shareTappedAt;
+    long lastMarkerAt;
+    int scrolls,chooserId=-1,chooserTargetAttempts,frames,misses,tapFailures,captureFailures,pinAttempts,postTapMisses,otherPanelsClosed,shareAttempts;
+    long shareTappedAt,importStartedAt;
     long lastDiagnostic;
     String lastChooserRoot="";
     boolean chooserSeen;
     VwMapVision.Hit prior;
     final EnumSet<VwMapVision.Action> semanticTried=EnumSet.noneOf(VwMapVision.Action.class);
+    final EnumSet<VwMapVision.Action> hierarchyTried=EnumSet.noneOf(VwMapVision.Action.class);
     boolean loggedTransform;
     VwLocationAuto(BridgeService s,long now){this.s=s;deadline=now+18000;next=now+500;}
     static boolean supported(){return Build.VERSION.SDK_INT>=30;}
@@ -62,10 +64,6 @@ final class VwLocationAuto {
         long now=SystemClock.elapsedRealtime();
         if(!active())return;
         if(!supported()){fail("Automatic location requires Android 11 or later");return;}
-        AccessibilityServiceInfo info=s.getServiceInfo();
-        if(info==null||(info.getCapabilities()&AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT)==0){
-            fail("Location screenshot permission unavailable. Turn VW Bridge Accessibility off and on.");return;
-        }
         if(now<next)return;
         if(now>deadline){
             switch(phase){
@@ -78,7 +76,19 @@ final class VwLocationAuto {
             return;
         }
         if(phase==Phase.CHOOSER){chooser(now);return;}
-        if(phase==Phase.IMPORT||gesturePending)return;
+        if(phase==Phase.IMPORT){
+            // An accessibility CLICK may be acknowledged without actually opening
+            // the target. Retry the explicitly named local app once, only while
+            // the same Android chooser is still foreground.
+            if(chooserTargetAttempts<2&&now-importStartedAt>=4000){
+                AccessibilityNodeInfo still=chooserRoot();
+                if(still!=null){boolean same=still.getWindowId()==chooserId;still.recycle();
+                    if(same){phase=Phase.CHOOSER;next=now;log("Share target did not open; retrying exact VW Bridge app cell");}
+                }
+            }
+            return;
+        }
+        if(gesturePending)return;
         // A chooser may open while the retry capture is being prepared; do
         // not dispatch another underlying VW touch in that case.
         if(shareRetryOnly&&phase==Phase.MAP){
@@ -119,8 +129,127 @@ final class VwLocationAuto {
                 next=now+500;return;
             }
             if(!map(screen)){fail("Map left foreground; location read cancelled");return;}
-            if(!screenshotPending&&!gesturePending)capture(root,screen,now);
+            if(!screenshotPending&&!gesturePending){
+                if(hierarchyNavigate(screen,now))return;
+                AccessibilityServiceInfo info=s.getServiceInfo();
+                if(info==null||(info.getCapabilities()&AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT)==0){
+                    fail("Map labels unavailable; enable screenshot fallback by toggling VW Bridge Accessibility off and on.");return;
+                }
+                capture(root,screen,now);
+            }
         }finally{root.recycle();}
+    }
+    static boolean nodeMatches(AccessibilityNodeInfo node,VwMapVision.Action action){
+        return VwMapSemantic.matches(action,BridgeService.str(node.getText()))||VwMapSemantic.matches(action,BridgeService.str(node.getContentDescription()));
+    }
+    static boolean clickable(AccessibilityNodeInfo node){
+        if(node.isClickable())return true;
+        for(AccessibilityNodeInfo.AccessibilityAction a:node.getActionList())if(a.getId()==AccessibilityNodeInfo.ACTION_CLICK)return true;
+        return false;
+    }
+    /** The smallest clickable parent must contain the exact label and no competing labels. */
+    static boolean cleanSubtree(AccessibilityNodeInfo root,VwMapVision.Action action){
+        ArrayDeque<AccessibilityNodeInfo> q=new ArrayDeque<>();q.add(AccessibilityNodeInfo.obtain(root));int count=0;boolean clean=true,matched=false;
+        while(!q.isEmpty()&&count++<48){
+            AccessibilityNodeInfo n=q.removeFirst();
+            try{
+                if(!Store.VW.equals(BridgeService.str(n.getPackageName()))||!VwMapSemantic.cleanLabel(action,BridgeService.str(n.getText()))||!VwMapSemantic.cleanLabel(action,BridgeService.str(n.getContentDescription()))){clean=false;break;}
+                matched|=nodeMatches(n,action);
+                for(int i=0;i<n.getChildCount()&&i<48;i++){AccessibilityNodeInfo child=n.getChild(i);if(child!=null)q.add(child);}
+            }finally{n.recycle();}
+        }
+        if(!q.isEmpty())clean=false;
+        while(!q.isEmpty())q.removeFirst().recycle();
+        return clean&&matched;
+    }
+    static boolean verifiedPanel(VwAutoControls.Screen screen){
+        boolean parked=false,route=false;
+        int nav=VwAutoControls.Screen.bounds(tab(screen,MAP)).t;
+        for(AccessibilityNodeInfo n:screen.nodes){
+            VwTapGeometry.Box b=VwAutoControls.Screen.bounds(n);
+            if(!b.valid()||b.b>nav||b.y()<screen.frame.t+screen.frame.h()*.52)continue;
+            String text=BridgeService.str(n.getText()),desc=BridgeService.str(n.getContentDescription());
+            parked|=VwMapSemantic.parked(text)||VwMapSemantic.parked(desc);
+            route|=VwMapSemantic.route(text)||VwMapSemantic.route(desc);
+        }
+        return parked&&route;
+    }
+    boolean hierarchyNavigate(VwAutoControls.Screen screen,long now){
+        if(activeWindow(screen.windowId)==null)return false;
+        // Recenter before choosing the map marker. A verified open vehicle panel takes priority.
+        if(verifiedPanel(screen)){
+            if(hierarchyAction(screen,VwMapVision.Action.SHARE,now))return true;
+            if(shareAttempts<VwMapTapPlan.SHARE_TOTAL&&semanticShareTouch(screen,now))return true;
+            return false;
+        }
+        if(shareRetryOnly)return false;
+        if(!carTapped&&hierarchyAction(screen,VwMapVision.Action.CAR,now))return true;
+        if(!pinTapped&&hierarchyAction(screen,VwMapVision.Action.PIN,now))return true;
+        return false;
+    }
+    boolean semanticShareTouch(VwAutoControls.Screen screen,long now){
+        int nav=VwAutoControls.Screen.bounds(tab(screen,MAP)).t;
+        VwTapGeometry.Box chosen=null;
+        for(AccessibilityNodeInfo n:screen.nodes){
+            if(!n.isEnabled()||!nodeMatches(n,VwMapVision.Action.SHARE))continue;
+            VwTapGeometry.Box b=VwAutoControls.Screen.bounds(n);
+            if(!VwMapSemantic.compact(VwMapVision.Action.SHARE,b,screen.frame,nav))continue;
+            if(chosen!=null&&!chosen.overlaps(b))return false;
+            if(chosen==null||b.area()<chosen.area())chosen=b;
+        }
+        if(chosen==null)return false;
+        final VwTapGeometry.Box target=chosen;final int id=screen.windowId;gesturePending=true;s.hideOverlay();
+        s.h.postDelayed(()->{
+            if(!active()||phase!=Phase.MAP)return;
+            AccessibilityNodeInfo live=s.root();boolean valid=false;
+            if(live!=null)try(VwAutoControls.Screen current=new VwAutoControls.Screen(live)){
+                if(current.windowId==id&&map(current)&&!s.authScreen(live)&&verifiedPanel(current)){
+                    for(AccessibilityNodeInfo n:current.nodes)if(n.isEnabled()&&nodeMatches(n,VwMapVision.Action.SHARE)&&VwAutoControls.Screen.bounds(n).containsPoint(target.x(),target.y()))valid=true;
+                }
+            }finally{live.recycle();}
+            if(valid&&dispatchTap(id,(float)target.x(),(float)target.y(),85,false,new AccessibilityService.GestureResultCallback(){
+                @Override public void onCompleted(GestureDescription g){mapTouchCompleted(new VwMapVision.Hit(VwMapVision.Action.SHARE,(int)target.x(),(int)target.y(),1,1),"verified Share label touch");}
+                @Override public void onCancelled(GestureDescription g){gesturePending=false;next=SystemClock.elapsedRealtime()+800;restoreStop();}
+            }))return;
+            gesturePending=false;next=SystemClock.elapsedRealtime()+800;restoreStop();
+        },VwMapTapPlan.OVERLAY_SETTLE_MS);
+        log("Vehicle panel verified; touching exact Share label");return true;
+    }
+    boolean hierarchyAction(VwAutoControls.Screen screen,VwMapVision.Action action,long now){
+        if(hierarchyTried.contains(action))return false;
+        int nav=VwAutoControls.Screen.bounds(tab(screen,MAP)).t;
+        Map<String,AccessibilityNodeInfo> candidates=new LinkedHashMap<>();
+        try{
+            for(AccessibilityNodeInfo label:screen.nodes){
+                if(!nodeMatches(label,action))continue;
+                VwTapGeometry.Box labelBounds=VwAutoControls.Screen.bounds(label);
+                if(!labelBounds.valid())continue;
+                AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(label);
+                for(int depth=0;parent!=null&&depth<6;depth++){
+                    VwTapGeometry.Box b=VwAutoControls.Screen.bounds(parent);
+                    if(parent.getWindowId()!=screen.windowId||!Store.VW.equals(BridgeService.str(parent.getPackageName()))||!b.contains(labelBounds)||!VwMapSemantic.compact(action,b,screen.frame,nav)){parent.recycle();parent=null;break;}
+                    if(parent.isVisibleToUser()&&parent.isEnabled()&&clickable(parent)&&cleanSubtree(parent,action)){
+                        String key=b.l+":"+b.t+":"+b.r+":"+b.b;
+                        if(candidates.containsKey(key))parent.recycle();else candidates.put(key,parent);
+                        parent=null;break;
+                    }
+                    AccessibilityNodeInfo next=parent.getParent();parent.recycle();parent=next;
+                }
+                if(parent!=null)parent.recycle();
+            }
+            if(candidates.size()!=1){if(candidates.size()>1)diag("Ambiguous mapped "+action+" controls; using verified visual fallback");return false;}
+            hierarchyTried.add(action);AccessibilityNodeInfo selected=candidates.values().iterator().next();
+            if(!active()||!selected.refresh()||!selected.isEnabled()||!cleanSubtree(selected,action))return false;
+            VwTapGeometry.Box b=VwAutoControls.Screen.bounds(selected);
+            if(!VwMapSemantic.compact(action,b,screen.frame,nav))return false;
+            s.hideOverlay();
+            boolean clicked=selected.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if(!clicked){restoreStop();log("Labeled "+action+" parent refused click; trying verified visual fallback");return false;}
+            log("Selected exact "+action+" accessibility label and smallest clickable parent");
+            // The common completion logic still requires the visual/semantic vehicle panel or system share response.
+            mapTouchCompleted(new VwMapVision.Hit(action,(int)b.x(),(int)b.y(),1,1),"labeled Android control");
+            return true;
+        }finally{for(AccessibilityNodeInfo node:candidates.values())node.recycle();}
     }
     Rect activeWindow(int id){
         List<AccessibilityWindowInfo> windows=s.getWindows();Rect bounds=null;
@@ -196,7 +325,7 @@ final class VwLocationAuto {
         final boolean windowOnly=Build.VERSION.SDK_INT>=34&&(!fullScreen||preferWindow);
         if(!windowOnly&&!fullScreen){fail("Open Volkswagen full screen for location refresh");return;}
         screenshotPending=true;next=now+1000;
-        final boolean allowCar=!shareRetryOnly&&!carTapped,allowPin=!shareRetryOnly&&!pinTapped;
+        final boolean allowCar=!shareRetryOnly&&!carTapped,allowPin=!shareRetryOnly&&!pinTapped,afterMarker=pinAttempts>0||shareAttempts>0;
         if(!loggedGeometry){loggedGeometry=true;log("Map capture "+(windowOnly?"window":"display")+" size "+window.width()+"x"+window.height()+", display "+dm.widthPixels+"x"+dm.heightPixels);}
         AccessibilityService.TakeScreenshotCallback callback=new AccessibilityService.TakeScreenshotCallback(){
             @Override public void onSuccess(AccessibilityService.ScreenshotResult result){
@@ -221,7 +350,7 @@ final class VwLocationAuto {
                     int[] pixels=new int[626*height];scaled.getPixels(pixels,0,626,0,0,626,height);
                     nav=VwMapCaptureGeometry.navY(navTop,coordinateFrame.top,coordinateFrame.height(),height);
                     if(nav<height*.45||nav>height+4)throw new IllegalStateException("navigation bounds outside screenshot");
-                    hit=VwMapVision.detect(new VwMapVision.Frame(626,height,pixels),Math.min(height,nav),allowCar,allowPin);
+                    hit=VwMapVision.detectRecenterFirst(new VwMapVision.Frame(626,height,pixels),Math.min(height,nav),allowCar,allowPin,afterMarker);
                     Arrays.fill(pixels,0);
                 }catch(Exception e){problem=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
                 finally{if(scaled!=null&&scaled!=software)scaled.recycle();if(software!=null)software.recycle();if(hardware!=null)hardware.recycle();buffer.close();}
@@ -261,7 +390,7 @@ final class VwLocationAuto {
             if(pinTapped&&carTapped&&pinAttempts<VwMapTapPlan.TOTAL&&postTapMisses>=2){
                 pinTapped=false;postTapMisses=0;log("No vehicle panel after previous tap; checking vehicle marker again");
             }
-            diag("Map frame "+frames+": no matching car or Share ("+processing+" ms)");return;}
+            diag("Map frame "+frames+": "+(pinAttempts>0?"vehicle panel Share not confirmed":"no matching car or Share")+" ("+processing+" ms)");return;}
         postTapMisses=0;
         if(now>deadline||now-capturedAt>7000){prior=null;diag("Map frame too old; retrying");return;}
         if(!hit.close(prior)){prior=hit;diag("Recognized "+hit.action+" ("+String.format(Locale.ROOT,"%.2f",hit.score)+"), checking again");return;}
@@ -271,6 +400,7 @@ final class VwLocationAuto {
             if(screen.windowId!=id||!map(screen)||s.authScreen(root)||!original.equals(activeWindow(id))){diag("Map window changed before tap; retrying");return;}
             if(shareRetryOnly&&hit.action!=VwMapVision.Action.SHARE){diag("Waiting for verified vehicle Share after previous touch");return;}
             if(hit.action==VwMapVision.Action.OTHER_PANEL){
+                if(lastMarkerAt>0&&now-lastMarkerAt<7000){diag("Map detail panel settling; checking vehicle-specific Share evidence");next=now+800;return;}
                 if(otherPanelsClosed>=2){fail("Map shows another location, not the verified vehicle panel; GPS not imported");return;}
                 otherPanelsClosed++;
                 log("Other map location panel detected; closing without sharing");
@@ -280,7 +410,7 @@ final class VwLocationAuto {
                 return;
             }
             int px=hit.x,py=hit.y;
-            if(hit.action==VwMapVision.Action.SHARE)px+=(int)Math.round(VwMapTapPlan.shareOffset(shareAttempts)*hit.scale);
+            if(hit.action==VwMapVision.Action.SHARE)px+=(int)Math.round((hit.iconOnly?new int[]{0,6,-6}[Math.min(2,shareAttempts)]:VwMapTapPlan.shareOffset(shareAttempts))*hit.scale);
             if(hit.action==VwMapVision.Action.PIN){
                 int[] offset=VwMapTapPlan.point(pinAttempts);px+=(int)Math.round(offset[0]*hit.scale);py+=(int)Math.round(offset[1]*hit.scale);
             }
@@ -293,6 +423,7 @@ final class VwLocationAuto {
             final float x=imageMap==null?rawX:imageMap.forwardX(rawX),y=imageMap==null?rawY:imageMap.forwardY(rawY);
             final float centerX=imageMap==null?rawCenterX:imageMap.forwardX(rawCenterX),centerY=imageMap==null?rawCenterY:imageMap.forwardY(rawCenterY);
             if(y>=VwAutoControls.Screen.bounds(tab(screen,MAP)).t){diag("Recognized control overlaps bottom navigation; skipped");return;}
+            if(hit.iconOnly)log("Vehicle Share verified by selected car, battery and localized button icons");
             if(hit.action==VwMapVision.Action.SHARE||(hit.action==VwMapVision.Action.CAR&&!carTapped)||(hit.action==VwMapVision.Action.PIN&&!pinTapped)){
                 // Some map surfaces reject touches while an overlay is present.
                 // Remove only our own stop overlay, wait for the window manager,
@@ -361,7 +492,7 @@ final class VwLocationAuto {
         }else if(hit.action==VwMapVision.Action.CAR){
             carTapped=true;pinTapped=false;next=t+1600;restoreStop();log("Vehicle map button "+method+" completed; awaiting visual response");
         }else{
-            pinAttempts++;pinTapped=VwMapTapPlan.exhausted(pinAttempts,carTapped);
+            lastMarkerAt=t;pinAttempts++;pinTapped=VwMapTapPlan.exhausted(pinAttempts,carTapped);
             next=t+1800;restoreStop();log("Vehicle marker "+method+" completed (attempt "+pinAttempts+"); checking for vehicle panel");
         }
     }
@@ -433,7 +564,9 @@ final class VwLocationAuto {
                     if(n.isEnabled()&&name(n))targetLabels++;
                     // Only read an exact coordinate URL in the visible sharesheet
                     // preview. Do not copy contacts, other text or clipboard data.
-                    if(id.contains("preview")||id.endsWith("/text")||id.endsWith("/text1")){
+                    // OEM share sheets may expose the preview without a resource ID.
+                    // The parser still requires the complete literal six-decimal VW pin.
+                    {
                         LocationShare candidate=LocationShare.preview(BridgeService.str(n.getText()));
                         if(candidate==null)candidate=LocationShare.preview(BridgeService.str(n.getContentDescription()));
                         if(candidate!=null){
@@ -498,8 +631,9 @@ final class VwLocationAuto {
                 if(choices.size()==1){
                     AccessibilityNodeInfo target=choices.values().iterator().next();
                     if(target!=null){
-                        phase=Phase.IMPORT;shareGateUntil=now+15000;deadline=shareGateUntil;next=now+500;
-                        boolean ok=target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        if(chooserTargetAttempts>=2){diag("VW Bridge share target retry limit reached");next=now+700;return;}
+                        phase=Phase.IMPORT;shareGateUntil=now+15000;deadline=shareGateUntil;next=now+500;importStartedAt=now;
+                        boolean ok=chooserTargetAttempts++==0&&target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                         if(!ok){Rect r=new Rect();target.getBoundsInScreen(r);ok=tap(target.getWindowId(),r.exactCenterX(),r.exactCenterY());}
                         if(ok){log("Selected explicitly named VW Bridge share target");return;}
                         phase=Phase.CHOOSER;shareGateUntil=0;deadline=now+10000;diag("Android refused VW Bridge share target click");

@@ -28,6 +28,9 @@ final class MqttLink {
     String lastLocation="";
     boolean locationPublishing=false;
     long nextLocationAttempt=0;
+    final ChargingPublishQueue chargingQueue=new ChargingPublishQueue();
+    boolean chargingPublishing=false;
+    long nextChargingAttempt=0,chargingAckDeadline=0;
     MqttLink(BridgeService owner){this.owner=owner;}
     void configure(){
         boolean enabled=owner.store.bool("remote",false);
@@ -39,6 +42,8 @@ final class MqttLink {
         if(owner.store.bool("remote",false)&&client==null&&!connecting&&System.currentTimeMillis()>=retryAt)connect();
         long now=SystemClock.uptimeMillis();
         if(ready&&now>=nextLocationAttempt)publishLocation();
+        if(ready&&chargingPublishing&&now>=chargingAckDeadline){fail(client,"Charging telemetry acknowledgement timed out");return;}
+        if(ready&&now>=nextChargingAttempt)pumpCharging();
         if(ready&&readySince>0&&now-readySince>=MqttSettings.HEALTHY_MS)retryDelay=MqttSettings.INITIAL_RETRY_MS;
         if(ready&&ha!=null&&haInitialized&&now>=nextHaCheck){
             nextHaCheck=now+1200;updateHaAvailability();publishRefreshSettings();
@@ -108,7 +113,7 @@ final class MqttLink {
                     if(granted!=null&&granted.length>0&&granted[0]==128){fail(c,"Login accepted, but broker denied the command topic. Check MQTT ACL.",true);return;}
                     try{
                         c.publish(settings.topic+"/availability","online".getBytes(StandardCharsets.UTF_8),1,true,null,new IMqttActionListener(){
-                            public void onSuccess(IMqttToken t){owner.h.post(()->{if(client==c){connecting=false;ready=true;readySince=SystemClock.uptimeMillis();status="MQTT connected • ready";owner.store.log("MQTT connected; command subscription and availability acknowledged");setupHomeAssistant(c);republishTelemetry();publish("telemetry/odometer_km","",true);publish("telemetry/odometer_km/meta","",true);}});}
+                            public void onSuccess(IMqttToken t){owner.h.post(()->{if(client==c){connecting=false;ready=true;readySince=SystemClock.uptimeMillis();status="MQTT connected • ready";owner.store.log("MQTT connected; command subscription and availability acknowledged");setupHomeAssistant(c);republishTelemetry();}});}
                             public void onFailure(IMqttToken t,Throwable e){owner.h.post(()->{if(client==c)fail(c,"Login accepted but availability publish failed. "+MqttSettings.failure(e),MqttSettings.permanentFailure(e));});}
                         });
                     }catch(Exception e){fail(c,"Login accepted but availability publish failed. "+MqttSettings.failure(e),MqttSettings.permanentFailure(e));}
@@ -124,7 +129,7 @@ final class MqttLink {
         Set<String> trained=new HashSet<>();for(String cmd:Store.allCommands())if(owner.store.available(cmd))trained.add(cmd);return trained;
     }
     int trainedMask(){int mask=0;String[] commands=Store.allCommands();for(int i=0;i<commands.length;i++)if(owner.store.available(commands[i]))mask|=(1<<i);
-        if(owner.store.tempSupported())mask|=(((int)Math.round(owner.store.tempMin()*2))<<13)|(((int)Math.round(owner.store.tempMax()*2))<<20);return mask;}
+        if(owner.store.tempSupported())mask|=(((int)Math.round(owner.store.tempMin()*2))<<14)|(((int)Math.round(owner.store.tempMax()*2))<<21);return mask;}
     boolean haEnabled(){return owner.store.bool("ha_discovery",true);}
     boolean uiReady(){
         if(owner.teaching||owner.touchChecking||owner.manualWorkPending())return false;
@@ -320,8 +325,32 @@ final class MqttLink {
         if(value.optLong("timestamp")<=0)return;
         Object actual=value.opt("value");
         String payload=VehicleTelemetry.mqttState(metric,actual);
-        publish("telemetry/"+metric,payload,true);
-        publish("telemetry/"+metric+"/meta",value.toString(),true);
+        queueCharging("telemetry/"+metric,payload);
+        queueCharging("telemetry/"+metric+"/meta",value.toString());
+    }
+    void chargingLastUpdate(String readAt){queueCharging("telemetry/charging_last_update",readAt);}
+    void queueCharging(String topic,String value){if(ready)chargingQueue.put(topic,value);}
+    void pumpCharging(){
+        final MqttAsyncClient c=client;
+        if(!ready||c==null||!c.isConnected()||chargingPublishing||SystemClock.uptimeMillis()<nextChargingAttempt)return;
+        final ChargingPublishQueue.Item sent=chargingQueue.next();
+        if(sent==null)return;
+        chargingPublishing=true;chargingAckDeadline=SystemClock.uptimeMillis()+15000;
+        try{
+            c.publish(prefix+"/"+sent.topic,sent.payload.getBytes(StandardCharsets.UTF_8),1,true,null,new IMqttActionListener(){
+                public void onSuccess(IMqttToken token){owner.h.post(()->{
+                    if(c!=client)return;
+                    chargingQueue.ack(sent);chargingPublishing=false;nextChargingAttempt=0;
+                    pumpCharging();
+                });}
+                public void onFailure(IMqttToken token,Throwable e){owner.h.post(()->chargingRetry(c));}
+            });
+        }catch(Exception e){chargingRetry(c);}
+    }
+    void chargingRetry(MqttAsyncClient c){
+        if(c!=client)return;
+        chargingPublishing=false;nextChargingAttempt=SystemClock.uptimeMillis()+3000;
+        owner.store.log("Charging telemetry publish failed; retrying latest values");
     }
     void publishLocation(){
         final MqttAsyncClient c=client;
@@ -340,10 +369,13 @@ final class MqttLink {
     }
     void republishTelemetry(){
         owner.readPhoneVoltage(true);publishLocation();
+        JSONObject odo=owner.store.reading(VwOdometer.STORAGE);
+        if(odo.has("value"))chargingField(VwOdometer.KEY,odo);
+        else{queueCharging("telemetry/"+VwOdometer.KEY,"None");queueCharging("telemetry/"+VwOdometer.KEY+"/meta","{}");}
         for(String key:VwChargingReading.KEYS)chargingField(key,owner.store.reading(key));
         for(String key:VwChargingReading.TEXT_KEYS)chargingField(key,owner.store.reading(key));
         String lastCharge=owner.store.reading("charging_status").optString("read_at");
-        if(!lastCharge.isEmpty())publish("telemetry/charging_last_update",lastCharge,true);
+        if(!lastCharge.isEmpty())chargingLastUpdate(lastCharge);
         JSONObject climate=owner.store.reading("climate");climate(climate);
         for(String key:new String[]{"charge_limit_percent","climate_target_c"}){JSONObject v=owner.store.reading(key);if(v.has("value"))telemetry(key,v);}
         long newest=0;String last="";
@@ -356,7 +388,7 @@ final class MqttLink {
     }
     void close(){disconnect(true);}
     void disconnect(boolean announceOffline){
-        lastLocation="";locationPublishing=false;nextLocationAttempt=0;
+        lastLocation="";locationPublishing=false;nextLocationAttempt=0;chargingQueue.clear();chargingPublishing=false;nextChargingAttempt=0;chargingAckDeadline=0;
         generation++;final MqttAsyncClient c=client; final String p=prefix;client=null;connecting=false;ready=false;readySince=0;status="MQTT off";retryAt=0;ha=null;refreshStates.clear();haControls=false;haPublishing=false;haInitialized=false;haStatus="Waiting for MQTT connection";lastHaReady="";lastHaBusy="";discoveryTopic="";
         if(c!=null)closeClient(c,p,announceOffline);
     }

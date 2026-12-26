@@ -62,7 +62,67 @@ public final class ChargingSmoke {
         req(stoppedReading.recognized&&Boolean.FALSE.equals(stoppedReading.active)&&"charging stopped".equals(stoppedReading.status),"actual stopped charging tree recognized as inactive");
         req(stoppedReading.battery==33&&stoppedReading.range==130,"actual stopped battery and range");
         req(VwChargingReading.action("Start charging",true)&&VwChargingReading.actionBox(stoppedReading,realFrame,Collections.singletonList(start))==start,"actual Start charging button bounds accepted");
-        req(stoppedReading.power==null&&stoppedReading.speed==null&&stoppedReading.remaining==null,"stopped absent metrics remain unknown");
+        req(stoppedReading.power==0&&stoppedReading.speed==0&&stoppedReading.remaining==null,"confirmed stopped sends zero power/speed and clears old duration");
+        List<VwBatteryReading.Token> bareIdle=new ArrayList<>(stopped);
+        bareIdle.remove(4);
+        VwChargingReading.Result noDesc=VwChargingReading.read(bareIdle,realFrame,stoppedSheet,page(bareIdle));
+        req(noDesc.recognized&&Boolean.FALSE.equals(noDesc.active)&&noDesc.power==0&&noDesc.speed==0&&noDesc.remaining==null,"Start charging plus known range and plain SOC reads idle even without status description");
+        List<VwBatteryReading.Token> stale=new ArrayList<>(stopped);
+        stale.add(t("Charging details. 45 minutes of charging time left. Charging speed: 43 kilometres per hour. Charging capacity: 8 kilowatt",100,1800,800,1850));
+        VwChargingReading.Result staleRead=VwChargingReading.read(stale,realFrame,stoppedSheet,page(stale));
+        req(staleRead.power==0&&staleRead.speed==0&&staleRead.remaining==null,"confirmed stopped overrides stale stats while screen updates");
+        req("0".equals(VehicleTelemetry.mqttState("charging_power_kw",staleRead.power))&&"0".equals(VehicleTelemetry.mqttState("charging_speed_kmh",staleRead.speed))&&"None".equals(VehicleTelemetry.mqttState("charging_remaining_min",staleRead.remaining)),"retained MQTT replaces old numeric state after stop");
+        List<VwBatteryReading.Token> complete=new ArrayList<>(stopped);
+        complete.set(4,t("Charging status. Battery charge level: 33 per cent. Target charge level reached",363,1715,605,1766));
+        VwChargingReading.Result finished=VwChargingReading.read(complete,realFrame,stoppedSheet,page(complete));
+        req(finished.recognized&&Boolean.FALSE.equals(finished.active)&&finished.remaining==0&&finished.power==0,"target reached clears charging and remaining time");
+        // GitHub issue #2: 80% limit reached, shown as "Conservation charging".
+        // Build a fixture from the reported status and existing verified sheet layout.
+        List<VwBatteryReading.Token> conservation=Arrays.asList(
+            t("Close",54,1206,117,1269),
+            t("Range overview. Battery range: 300 kilometres",123,1312,845,1673),
+            new VwBatteryReading.Token("80% • Conservation charging",b(300,1715,668,1766),"rangeArcBatterySoc"),
+            t("Charging status. Battery charge level: 80 per cent. Conservation charging",300,1715,668,1766),
+            t("Charging method. Immediate charging. Change charging method",53,1871,915,2040));
+        VwChargingReading.Result maintained=VwChargingReading.read(conservation,realFrame,stoppedSheet,page(conservation));
+        req(page(conservation)==VwPresetRules.Page.CHARGING,"issue #2: conservation sheet recognized without Start/Stop");
+        req(maintained.recognized&&"conservation charging".equals(maintained.status)&&Boolean.FALSE.equals(maintained.active),"issue #2: conservation charging is inactive");
+        req(maintained.battery==80&&maintained.range==300&&maintained.power==0&&maintained.speed==0&&maintained.remaining==0,"issue #2: actual battery and range, target reached, no stale charging metrics");
+        req(RefreshKind.CLIMATE.route(false,maintained.recognized,false,false)==RefreshKind.Route.CLOSE_OTHER,"issue #2: climate refresh can close the conservation sheet");
+        List<VwBatteryReading.Token> bareConservation=new ArrayList<>(conservation);
+        bareConservation.remove(bareConservation.size()-1);
+        VwChargingReading.Result minimal=VwChargingReading.read(bareConservation,realFrame,stoppedSheet,page(bareConservation));
+        req(minimal.recognized&&Boolean.FALSE.equals(minimal.active),"conservation sheet with actual SOC and range anchors but no CTA/mode recognized");
+        req(!VwChargingReading.read(bareConservation,realFrame,null,page(bareConservation)).recognized,"no structurally verified sheet: do not infer conservation popup");
+        List<VwBatteryReading.Token> conflictingConservation=new ArrayList<>(conservation);
+        conflictingConservation.add(t("Charging status. Battery charge level: 80 per cent. Currently charging",300,1715,668,1766));
+        req(VwChargingReading.read(conflictingConservation,realFrame,stoppedSheet,page(conflictingConservation)).active==null,"conservation versus active conflict stays unknown");
+        req("conservation charging".equals(VwChargingReading.status("80% • Instandhoudingsladen"))&&"conservation charging".equals(VwChargingReading.status("Laadstatus. Acculading: 80 procent. Onderhoudsladen")),"Dutch conservation charging aliases");
+        req(VwChargingReading.status("Conservation charging recommended")==null,"unrelated recommendation is not a charging state");
+        VwTapGeometry.Box tile=b(53,769,452,1168);
+        List<VwBatteryReading.Token> dash=Arrays.asList(
+            new VwBatteryReading.Token("Range overview. Battery range: 100 kilometres. Open details",tile,"rangeTile"),
+            new VwBatteryReading.Token("Battery 24%",b(106,1070,303,1115),"electricSocText"));
+        VwChargingReading.DashboardState idleDash=VwChargingReading.dashboard(dash,realFrame,tile);
+        req(idleDash.recognized&&"not charging".equals(idleDash.status),"verified actual dashboard idle battery card clears charge state");
+        VwTapGeometry.Box nlTile=b(57,834,506,1283),nlFrame=b(0,0,1080,1984);
+        List<VwBatteryReading.Token> nlDash=Arrays.asList(
+            new VwBatteryReading.Token("Overzicht actieradius. Wordt opgeladen. Accu-actieradius: 260 kilometer. Details inzien",nlTile,"rangeTile"),
+            new VwBatteryReading.Token("",b(113,1172,450,1227),"electricSocText"),
+            t("65% • 3:35 uur",113,1172,410,1227));
+        req("charging".equals(VwChargingReading.dashboard(nlDash,nlFrame,nlTile).status),"actual OnePlus Dutch charging dashboard state");
+        List<VwBatteryReading.Token> conservationDash=Arrays.asList(
+            new VwBatteryReading.Token("Range overview. Conservation charging. Battery range: 300 kilometres. Open details",tile,"rangeTile"),
+            new VwBatteryReading.Token("80% • Conservation charging",b(106,1070,303,1115),"electricSocText"));
+        VwChargingReading.DashboardState conserved=VwChargingReading.dashboard(conservationDash,realFrame,tile);
+        req(conserved.recognized&&Boolean.FALSE.equals(VwChargingReading.active(conserved.status))&&VwChargingReading.targetReached(conserved.status),"dashboard conservation clears stale charging values and sets remaining duration zero");
+        List<VwBatteryReading.Token> dashActive=new ArrayList<>(dash);
+        dashActive.add(t("Range overview. Currently charging. Battery range: 100 kilometres. Open details",53,769,452,1168));
+        req("charging".equals(VwChargingReading.dashboard(dashActive,realFrame,tile).status),"explicit active narration takes precedence over plain SOC");
+        dashActive.add(t("Range overview. Charging stopped. Battery range: 100 kilometres. Open details",53,769,452,1168));
+        req(VwChargingReading.dashboard(dashActive,realFrame,tile).recognized&&VwChargingReading.dashboard(dashActive,realFrame,tile).status==null,"conflicting tile status is unknown");
+        req(!VwChargingReading.dashboard(dash,realFrame,null).recognized,"no idle inference from unrelated percentage without actual range tile");
+        req("charging completed".equals(VwChargingReading.status("Laadstatus. Acculading: 90 procent. Laaddoel bereikt")),"Dutch target reached status");
         Set<Double> time=new LinkedHashSet<>();
         VwChargingReading.duration(time,"charging details. 35 minutes of charging time left. charging speed: 43 kilometres per hour. charging capacity: 8 kilowatt");
         req(time.equals(Collections.singleton(35.0)),"spoken remaining minutes with other metrics");
@@ -83,7 +143,7 @@ public final class ChargingSmoke {
         req(VwChargingReading.actionBox(r,frame,Arrays.asList(stop,b(69,1400,560,1482)))==stop,"only lower charging CTA selected");
         req(VwChargingReading.actionBox(r,frame,Arrays.asList(b(140,1248,537,1283)))==null,"charging mode row not a CTA");
         List<VwBatteryReading.Token> off=Arrays.asList(t("100 km",210,1080,452,1150),t("Battery 24 % · Connect charging cable",110,1230,510,1270),t("Start",282,1431,344,1454));
-        r=read(off);req(r.recognized&&Boolean.FALSE.equals(r.active)&&r.power==null&&r.speed==null&&r.remaining==null,"disconnected cable shows noncharging, absent metrics unknown");
+        r=read(off);req(r.recognized&&Boolean.FALSE.equals(r.active)&&r.power==0&&r.speed==0&&r.remaining==null,"disconnected cable clears live charging metrics");
         List<VwBatteryReading.Token> paused=Arrays.asList(t("102 km",210,838,452,918),t("25% · Charging paused",218,974,410,1006),t("Immediate charging",141,1248,537,1283),t("Start",285,1431,341,1453));
         r=read(paused);req(r.recognized&&Boolean.FALSE.equals(r.active),"paused state recognized");
         List<VwBatteryReading.Token> split=Arrays.asList(t("102",200,838,350,918),t("km",354,865,430,918),

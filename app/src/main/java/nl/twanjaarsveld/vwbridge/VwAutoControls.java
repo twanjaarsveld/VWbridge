@@ -18,6 +18,7 @@ final class VwAutoControls {
     final int limit;
     final double temperature;
     int phase=0, backs=0;
+    VwOdometerFlow odometer;
     boolean clicked=false,tempAttempted=false;
     VwChargeLimitFlow chargeFlow=null;
     VwTemperatureFlow tempFlow=null;
@@ -27,7 +28,7 @@ final class VwAutoControls {
     long tileClickAt=0,deadline,next;
     Double dataBattery=null,dataRange=null;
     boolean batteryClickTried=false,batteryTapTried=false,chargingClicked=false;
-    boolean dashboardDataSaved,settingsClickTried,settingsTapTried;
+    boolean dashboardDataSaved,dashboardStateSaved,settingsClickTried,settingsTapTried;
     long settingsClickAt;
     long batteryClickAt=0;
     VwAutoControls(BridgeService service,String command,int limit,double temperature,long now){
@@ -61,7 +62,10 @@ final class VwAutoControls {
             }
             VwPresetRules.Page labelPage=VwPresetRules.page(labels);
             climatePanel=VwClimatePanel.read(frame,climateNodes,labelPage);
-            page=climatePanel.confirmed?VwPresetRules.Page.CLIMATE:labelPage;
+            // A conservation charging sheet can have no Start/Stop button. The
+            // structural reader verifies its real sheet and SOC/range IDs in that case.
+            page=climatePanel.confirmed?VwPresetRules.Page.CLIMATE:
+                labelPage==VwPresetRules.Page.UNKNOWN&&"conservation charging".equals(chargingReading(labelPage).status)?VwPresetRules.Page.CHARGING:labelPage;
         }
         static void label(Set<String> out,CharSequence value){String s=BridgeService.str(value);if(!s.isEmpty()&&s.length()<=300)out.add(s);}
         static boolean matches(AccessibilityNodeInfo n,Predicate<String> predicate){
@@ -91,7 +95,8 @@ final class VwAutoControls {
             if(tiles.size()==1)return tiles.get(0);
             return r.anchor;
         }
-        VwChargingReading.Result chargingReading(){
+        VwChargingReading.Result chargingReading(){return chargingReading(page);}
+        VwChargingReading.Result chargingReading(VwPresetRules.Page candidatePage){
             List<VwBatteryReading.Token> tokens=new ArrayList<>();
             VwTapGeometry.Box sheet=null;
             for(AccessibilityNodeInfo n:nodes){
@@ -102,7 +107,21 @@ final class VwAutoControls {
                 tokens.add(new VwBatteryReading.Token(BridgeService.str(n.getContentDescription()),b,id));
                 if(android.os.Build.VERSION.SDK_INT>=30)tokens.add(new VwBatteryReading.Token(BridgeService.str(n.getStateDescription()),b,id));
             }
-            return VwChargingReading.read(tokens,frame,sheet,page);
+            return VwChargingReading.read(tokens,frame,sheet,candidatePage);
+        }
+        VwChargingReading.DashboardState dashboardCharging(){
+            if(!batteryReading().dashboard)return new VwChargingReading.DashboardState(false,null);
+            // Only a unique rangeTile ID, not loosely inferred geometry, is accepted for state inference.
+            VwTapGeometry.Box tile=null;
+            List<VwBatteryReading.Token> tokens=new ArrayList<>();
+            for(AccessibilityNodeInfo n:nodes){
+                String id=BridgeService.str(n.getViewIdResourceName());VwTapGeometry.Box b=bounds(n);
+                if(VwChargingReading.id(id,"rangeTile")){if(tile!=null)return new VwChargingReading.DashboardState(false,null);tile=b;}
+                tokens.add(new VwBatteryReading.Token(BridgeService.str(n.getText()),b,id));
+                tokens.add(new VwBatteryReading.Token(BridgeService.str(n.getContentDescription()),b,id));
+                if(android.os.Build.VERSION.SDK_INT>=30)tokens.add(new VwBatteryReading.Token(BridgeService.str(n.getStateDescription()),b,id));
+            }
+            return VwChargingReading.dashboard(tokens,frame,tile);
         }
         RefreshKind.Route scheduledRoute(RefreshKind kind){
             boolean editor=page==VwPresetRules.Page.SETTINGS||chargeSaveVisible();
@@ -459,6 +478,10 @@ final class VwAutoControls {
     }
     void tick(AccessibilityNodeInfo root,long now){
         if(now<next)return;
+        if(command.equals("odometer_read")){
+            if(odometer==null)odometer=new VwOdometerFlow(this,now);
+            odometer.tick(root,now);return;
+        }
         try(Screen s=new Screen(root)){
             boolean temp=command.equals("climate_temperature"), climateRead=command.equals("climate_read");
             boolean scheduled=service.running!=null&&service.running.scheduled;
@@ -624,6 +647,8 @@ final class VwAutoControls {
                 if(chargingRead&&!dashboardDataSaved){
                     VwBatteryReading.Result dashboard=s.batteryReading();
                     if(dashboard.dashboard){
+                        VwChargingReading.DashboardState dashboardState=s.dashboardCharging();
+                        dashboardStateSaved=dashboardState.recognized;service.saveDashboardCharging(dashboardState);
                         if(dashboard.battery!=null){service.saveMetric("battery_percent",dashboard.battery);dataBattery=dashboard.battery;}
                         if(dashboard.range!=null){service.saveMetric("range_km",dashboard.range);dataRange=dashboard.range;}
                         Boolean climateState=s.climateState();if(climateState!=null)service.saveClimate(climateState);
@@ -650,12 +675,12 @@ final class VwAutoControls {
                     if(s.page==VwPresetRules.Page.CLIMATE||s.page==VwPresetRules.Page.SETTINGS){
                         service.finish("cancelled","Automatic refresh skipped: another Volkswagen screen is open");return;
                     }
-                    if(now>=deadline){if(dashboardDataSaved)service.finish("vehicle_data_read","Dashboard battery/range synced; charging details not recognized");else fail("Automatic refresh: charging popup not recognized");}
+                    if(now>=deadline){if(dashboardDataSaved){service.chargingDetailsUnavailable(dashboardStateSaved);service.finish("vehicle_data_read","Dashboard battery/range synced; charging details not recognized");}else fail("Automatic refresh: charging popup not recognized");}
                     return;
                 }
                 // Back only from normal known pages, not an unsaved Settings editor.
                 if(!chargingClicked&&phase!=1&&(s.page==VwPresetRules.Page.CLIMATE||(s.page==VwPresetRules.Page.SETTINGS&&!s.chargeSaveVisible()))){back(now);return;}
-                if(now>=deadline){if(chargingRead&&dashboardDataSaved)service.finish("vehicle_data_read","Dashboard battery/range synced; charging details not recognized");else fail(chargingClicked?"Charging action pressed, but the new state could not be read":"Charging popup not recognized; inspect VW controls");}return;
+                if(now>=deadline){if(chargingRead&&dashboardDataSaved){service.chargingDetailsUnavailable(dashboardStateSaved);service.finish("vehicle_data_read","Dashboard battery/range synced; charging details not recognized");}else fail(chargingClicked?"Charging action pressed, but the new state could not be read":"Charging popup not recognized; inspect VW controls");}return;
             }
             if(!climate&&!data&&s.page==VwPresetRules.Page.SETTINGS){
                 // Do not save unrelated edits already pending when the command starts.
@@ -687,6 +712,7 @@ final class VwAutoControls {
                 if(c.recognized)service.saveChargingReading(c);
                 VwBatteryReading.Result r=s.batteryReading();
                 if(r.recognized()){
+                    if(r.dashboard)service.saveDashboardCharging(s.dashboardCharging());
                     if(r.battery!=null){dataBattery=r.battery;service.saveMetric("battery_percent",r.battery);}
                     if(r.range!=null){dataRange=r.range;service.saveMetric("range_km",r.range);}
                     Boolean state=s.climateState();if(state!=null)service.saveClimate(state);
