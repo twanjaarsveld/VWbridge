@@ -42,7 +42,7 @@ final class MqttLink {
         if(owner.store.bool("remote",false)&&client==null&&!connecting&&System.currentTimeMillis()>=retryAt)connect();
         long now=SystemClock.uptimeMillis();
         if(ready&&now>=nextLocationAttempt)publishLocation();
-        if(ready&&chargingPublishing&&now>=chargingAckDeadline){fail(client,"Charging telemetry acknowledgement timed out");return;}
+        if(ready&&chargingPublishing&&now>=chargingAckDeadline){fail(client,"Telemetry acknowledgement timed out");return;}
         if(ready&&now>=nextChargingAttempt)pumpCharging();
         if(ready&&readySince>0&&now-readySince>=MqttSettings.HEALTHY_MS)retryDelay=MqttSettings.INITIAL_RETRY_MS;
         if(ready&&ha!=null&&haInitialized&&now>=nextHaCheck){
@@ -315,11 +315,17 @@ final class MqttLink {
     }
     void telemetry(String metric,JSONObject value){
         if(!value.has("value"))return;
+        if("climate_target_c".equals(metric)){
+            queueCharging("telemetry/"+metric,VehicleTelemetry.mqttState(metric,value.opt("value")));
+            queueCharging("telemetry/"+metric+"/meta",value.toString());pumpCharging();return;
+        }
         publish("telemetry/"+metric,VehicleTelemetry.mqttState(metric,value.opt("value")),true);
         publish("telemetry/"+metric+"/meta",value.toString(),true);
     }
     void climate(JSONObject value){
-        if(!value.has("value"))return;publish("telemetry/climate",value.optDouble("value")==1?"heat_cool":"off",true);publish("telemetry/climate/meta",value.toString(),true);
+        if(!value.has("value"))return;
+        queueCharging("telemetry/climate",value.optDouble("value")==1?"heat_cool":"off");
+        queueCharging("telemetry/climate/meta",value.toString());pumpCharging();
     }
     void chargingField(String metric,JSONObject value){
         if(value.optLong("timestamp")<=0)return;
@@ -328,7 +334,7 @@ final class MqttLink {
         queueCharging("telemetry/"+metric,payload);
         queueCharging("telemetry/"+metric+"/meta",value.toString());
     }
-    void chargingLastUpdate(String readAt){queueCharging("telemetry/charging_last_update",readAt);}
+    void chargingLastUpdate(String readAt){queueCharging("telemetry/charging_last_update",readAt);pumpCharging();}
     void queueCharging(String topic,String value){if(ready)chargingQueue.put(topic,value);}
     void pumpCharging(){
         final MqttAsyncClient c=client;
@@ -341,6 +347,7 @@ final class MqttLink {
                 public void onSuccess(IMqttToken token){owner.h.post(()->{
                     if(c!=client)return;
                     chargingQueue.ack(sent);chargingPublishing=false;nextChargingAttempt=0;
+                    if("telemetry/climate".equals(sent.topic))owner.store.log("Climate state synced to MQTT: "+sent.payload);
                     pumpCharging();
                 });}
                 public void onFailure(IMqttToken token,Throwable e){owner.h.post(()->chargingRetry(c));}
@@ -350,7 +357,7 @@ final class MqttLink {
     void chargingRetry(MqttAsyncClient c){
         if(c!=client)return;
         chargingPublishing=false;nextChargingAttempt=SystemClock.uptimeMillis()+3000;
-        owner.store.log("Charging telemetry publish failed; retrying latest values");
+        owner.store.log("Telemetry publish failed; retrying latest values");
     }
     void publishLocation(){
         final MqttAsyncClient c=client;

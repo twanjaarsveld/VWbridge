@@ -99,6 +99,33 @@ public final class ChargingSmoke {
         req(VwChargingReading.read(conflictingConservation,realFrame,stoppedSheet,page(conflictingConservation)).active==null,"conservation versus active conflict stays unknown");
         req("conservation charging".equals(VwChargingReading.status("80% • Instandhoudingsladen"))&&"conservation charging".equals(VwChargingReading.status("Laadstatus. Acculading: 80 procent. Onderhoudsladen")),"Dutch conservation charging aliases");
         req(VwChargingReading.status("Conservation charging recommended")==null,"unrelated recommendation is not a charging state");
+        // An automatic refresh must recognize the end of charging even when the
+        // new sheet has no Start/Stop, charging stats or method selector.
+        for(String label:Arrays.asList("Charging completed","Charging is complete","Fully charged","Charge limit reached","Charging process finished","Laden is voltooid","Laadlimiet is bereikt","Accu is opgeladen")){
+            List<VwBatteryReading.Token> completed=Arrays.asList(
+                t("Close",54,1206,117,1269),
+                t("Range overview. Battery range: 300 kilometres",123,1312,845,1673),
+                new VwBatteryReading.Token("90% • "+label,b(300,1715,668,1766),"rangeArcBatterySoc"));
+            VwChargingReading.Result done=VwChargingReading.read(completed,realFrame,stoppedSheet,page(completed));
+            req(done.recognized&&Boolean.FALSE.equals(done.active)&&done.power==0&&done.speed==0&&done.remaining==0,
+                "completed popup without action becomes OFF and clears charging metrics: "+label);
+            req(RefreshKind.BATTERY.route(false,done.recognized,false,false)==RefreshKind.Route.READ,"scheduled battery refresh can read completed popup");
+        }
+        List<VwBatteryReading.Token> noStatus=Arrays.asList(
+            t("Range overview. Battery range: 300 kilometres",123,1312,845,1673),
+            new VwBatteryReading.Token("Battery 90%",b(300,1715,668,1766),"rangeArcBatterySoc"));
+        VwChargingReading.Result idleNoCTA=VwChargingReading.read(noStatus,realFrame,stoppedSheet,page(noStatus));
+        req(idleNoCTA.recognized&&Boolean.FALSE.equals(idleNoCTA.active)&&idleNoCTA.power==0&&idleNoCTA.speed==0,"actual idle SOC/range sheet without CTA clears charging");
+        List<VwBatteryReading.Token> partialActive=new ArrayList<>(noStatus);
+        partialActive.add(new VwBatteryReading.Token("",b(106,1699,227,1750),"chargingStatsRemainingChargeTime"));
+        req(!VwChargingReading.read(partialActive,realFrame,stoppedSheet,page(partialActive)).recognized,"partial active sheet is not mistaken for idle");
+        List<VwBatteryReading.Token> unknownState=new ArrayList<>(noStatus);
+        unknownState.add(t("Charging status. Battery charge level: 90 per cent. Updating",300,1715,668,1766));
+        req(!VwChargingReading.read(unknownState,realFrame,stoppedSheet,page(unknownState)).recognized,"unknown SOC narration is not assumed to be idle");
+        VwChargingReading.DashboardState verifiedIdle=new VwChargingReading.DashboardState(true,"not charging");
+        VwChargingReading.Result partial=new VwChargingReading.Result(true,null,null,null,null,null,90.0,300.0,stoppedSheet);
+        req(Boolean.FALSE.equals(partial.withDashboardFallback(verifiedIdle).active),"partial popup cannot erase confirmed dashboard OFF");
+        req(VwChargingReading.read(conflictingConservation,realFrame,stoppedSheet,page(conflictingConservation)).withDashboardFallback(verifiedIdle).active==null,"contradictory charging states remain unknown");
         VwTapGeometry.Box tile=b(53,769,452,1168);
         List<VwBatteryReading.Token> dash=Arrays.asList(
             new VwBatteryReading.Token("Range overview. Battery range: 100 kilometres. Open details",tile,"rangeTile"),

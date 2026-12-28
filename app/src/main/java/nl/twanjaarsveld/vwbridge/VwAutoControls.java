@@ -20,6 +20,7 @@ final class VwAutoControls {
     int phase=0, backs=0;
     VwOdometerFlow odometer;
     boolean clicked=false,tempAttempted=false;
+    VwClimateSync climateSync;
     VwChargeLimitFlow chargeFlow=null;
     VwTemperatureFlow tempFlow=null;
     boolean tileClickTried=false,tileGestureTried=false;
@@ -29,6 +30,8 @@ final class VwAutoControls {
     Double dataBattery=null,dataRange=null;
     boolean batteryClickTried=false,batteryTapTried=false,chargingClicked=false;
     boolean dashboardDataSaved,dashboardStateSaved,settingsClickTried,settingsTapTried;
+    boolean reopeningChargingSheet;
+    VwChargingReading.DashboardState dashboardChargingState;
     long settingsClickAt;
     long batteryClickAt=0;
     VwAutoControls(BridgeService service,String command,int limit,double temperature,long now){
@@ -65,7 +68,7 @@ final class VwAutoControls {
             // A conservation charging sheet can have no Start/Stop button. The
             // structural reader verifies its real sheet and SOC/range IDs in that case.
             page=climatePanel.confirmed?VwPresetRules.Page.CLIMATE:
-                labelPage==VwPresetRules.Page.UNKNOWN&&"conservation charging".equals(chargingReading(labelPage).status)?VwPresetRules.Page.CHARGING:labelPage;
+                labelPage==VwPresetRules.Page.UNKNOWN&&chargingReading(labelPage).recognized?VwPresetRules.Page.CHARGING:labelPage;
         }
         static void label(Set<String> out,CharSequence value){String s=BridgeService.str(value);if(!s.isEmpty()&&s.length()<=300)out.add(s);}
         static boolean matches(AccessibilityNodeInfo n,Predicate<String> predicate){
@@ -341,18 +344,17 @@ final class VwAutoControls {
         }
         Boolean climateState(){
             if(page==VwPresetRules.Page.CLIMATE)return climatePanel.state();
-            if(page==VwPresetRules.Page.DASHBOARD){
-                // Dashboard On/Off must be tied to the exact Air Conditioning tile,
-                // or unique on the known dashboard.
-                boolean on=false,off=false;
-                for(String label:labels){
-                    String t=VwPresetRules.norm(label);
-                    on|=t.matches("(?:on[, :·]+air conditioning|air conditioning[, :·]+on)");
-                    off|=t.matches("(?:off[, :·]+air conditioning|air conditioning[, :·]+off)");
+            // Match state only within the actual climate tile (including Dutch).
+            // The visible status text is preferred over a potentially stale spoken summary.
+            VwTapGeometry.Box tile=airTileBox();
+            if(tile!=null){
+                List<String> visible=new ArrayList<>(),semantic=new ArrayList<>();
+                for(AccessibilityNodeInfo n:nodes)if(tile.contains(bounds(n))){
+                    visible.add(BridgeService.str(n.getText()));
+                    semantic.add(BridgeService.str(n.getContentDescription()));
+                    if(android.os.Build.VERSION.SDK_INT>=30)semantic.add(BridgeService.str(n.getStateDescription()));
                 }
-                if(on!=off)return on;
-                on=VwPresetRules.exact(labels,"on");off=VwPresetRules.exact(labels,"off");
-                if(on!=off)return on;
+                return VwClimateSync.tileState(visible,semantic);
             }
             return null;
         }
@@ -512,10 +514,28 @@ final class VwAutoControls {
             boolean read=command.equals("charge_limit_read");
             if(clicked){
                 Boolean state=s.climateState();
-                if(state!=null&&state.equals(desired)){
-                    service.saveClimate(state);service.finish("ui_state_verified","Volkswagen displays climate "+(state?"On":"Off"));return;
+                VwTapGeometry.Box tile=s.airTileBox();
+                VwClimateSync.Action action=climateSync.next(now,state,tile!=null,s.climatePanel.confirmed);
+                if(action==VwClimateSync.Action.CONFIRMED){
+                    service.saveClimate(state);service.finish("ui_state_verified","Volkswagen displays climate "+(state?"On":"Off")+"; MQTT state updated");return;
                 }
-                if(now>=deadline)service.finish("ui_actions_completed_unverified","Climate button accepted; Volkswagen did not yet display the requested state");return;
+                if(action==VwClimateSync.Action.REOPEN){
+                    // Read-only navigation, never repeat the Start/Stop command.
+                    if(dispatchValidatedTap(true,desired)){
+                        service.store.log("Climate confirmation: reopened Volkswagen climate popup for a fresh read");
+                    }else service.store.log("Climate confirmation: dashboard tile touch unavailable; continuing to observe");
+                    next=now+1200;return;
+                }
+                if(action==VwClimateSync.Action.CLOSE_STALE){
+                    if(service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+                        service.store.log("Climate confirmation: closing stale climate popup before a fresh read");
+                    next=now+1200;return;
+                }
+                if(action==VwClimateSync.Action.TIMEOUT){
+                    if(state!=null)service.saveClimate(state);
+                    service.finish("ui_actions_completed_unverified",state==null?"Climate command sent; Volkswagen state not readable":"Climate command sent; Volkswagen still displays "+(state?"On":"Off")+"; actual state synced");return;
+                }
+                next=now+700;return;
             }
             if(tempAttempted){
                 Double value=s.tempValue();if(value!=null&&Math.abs(value-temperature)<0.01){
@@ -606,11 +626,11 @@ final class VwAutoControls {
                     if(now-climateReadyAt>=850&&now-climateAttemptAt>=1500){
                         climateAttemptAt=now;
                         if(dispatchValidatedTap(false,desired)){
-                            clicked=true;advance(now);deadline=now+60000;
+                            clicked=true;climateSync=new VwClimateSync(desired,now);advance(now);deadline=now+60000;
                             service.store.log("VW climate "+(desired?"Start":"Stop")+" touch sent at "+(int)button.x()+","+(int)button.y()+"; waiting for VW confirmation");return;
                         }
                         if(clickCurrentClimateAction(desired)){
-                            clicked=true;advance(now);deadline=now+60000;
+                            clicked=true;climateSync=new VwClimateSync(desired,now);advance(now);deadline=now+60000;
                             service.store.log("VW climate "+(desired?"Start":"Stop")+" accessibility click accepted; waiting for VW confirmation");return;
                         }
                         service.store.log("VW climate "+(desired?"Start":"Stop")+" dispatch refused; will recheck enabled CTA");
@@ -622,7 +642,19 @@ final class VwAutoControls {
             if(charging){
                 boolean chargingRead=command.equals("charging_read"),startCharging=command.equals("charging_start");
                 VwChargingReading.Result r=s.chargingReading();
+                // Reopen a popup left over from a previous scheduled read so that
+                // VW gets a new opportunity to render the current charging state.
+                if(chargingRead&&scheduled&&r.recognized&&!batteryClickTried&&!batteryTapTried&&backs==0){
+                    reopeningChargingSheet=true;
+                    service.store.log("Automatic charging refresh: reopening previous battery popup");
+                    back(now);return;
+                }
+                if(reopeningChargingSheet){
+                    if(r.recognized){if(now>=deadline)fail("Previous charging popup did not close");return;}
+                    reopeningChargingSheet=false;
+                }
                 if(r.recognized){
+                    if(chargingRead)r=r.withDashboardFallback(dashboardChargingState);
                     service.saveChargingReading(r);
                     if(chargingRead){
                         service.finish("status_read",r.summary());return;
@@ -648,7 +680,7 @@ final class VwAutoControls {
                     VwBatteryReading.Result dashboard=s.batteryReading();
                     if(dashboard.dashboard){
                         VwChargingReading.DashboardState dashboardState=s.dashboardCharging();
-                        dashboardStateSaved=dashboardState.recognized;service.saveDashboardCharging(dashboardState);
+                        dashboardChargingState=dashboardState;dashboardStateSaved=dashboardState.status!=null;service.saveDashboardCharging(dashboardState);
                         if(dashboard.battery!=null){service.saveMetric("battery_percent",dashboard.battery);dataBattery=dashboard.battery;}
                         if(dashboard.range!=null){service.saveMetric("range_km",dashboard.range);dataRange=dashboard.range;}
                         Boolean climateState=s.climateState();if(climateState!=null)service.saveClimate(climateState);

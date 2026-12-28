@@ -16,7 +16,7 @@ import java.util.*;
 public class BridgeService extends AccessibilityService {
     static volatile BridgeService instance;
     final Handler h=new Handler(Looper.getMainLooper());
-    Store store; MqttLink mqtt; BridgeScreenMode screenMode;
+    Store store; MqttLink mqtt; BridgeScreenMode screenMode; BridgeUpdater updater;
     long nextVoltageRead;
     final ArrayDeque<Job> queue=new ArrayDeque<>();
     boolean touchChecking;int touchCheckStatus;String touchCheckKey="";VwTouchCalibration touchCalibration,screenCalibration;
@@ -67,7 +67,7 @@ public class BridgeService extends AccessibilityService {
     static final int MAX_STEPS=40, MAX_NODES=850, MAX_CHOICES=120;
     final Runnable ticker=new Runnable(){public void run(){try{tick();}catch(Exception e){if(running!=null)finish("failed","Unexpected UI error");else if(screenMode!=null&&screenMode.owned()){if(!queue.isEmpty())reply(queue.removeFirst(),"failed","Screen operation interrupted",null);screenMode.end(true);}if(teaching)endTeach(false);store.log("Bridge stopped an interrupted UI operation");}h.postDelayed(this,450);}};
     @Override protected void onServiceConnected(){
-        super.onServiceConnected();instance=this;store=new Store(this);wm=(WindowManager)getSystemService(WINDOW_SERVICE);mqtt=new MqttLink(this);screenMode=new BridgeScreenMode(this);readPhoneVoltage(true);store.log("Accessibility enabled");configureMqtt();h.post(ticker);
+        super.onServiceConnected();instance=this;store=new Store(this);updater=BridgeUpdater.get(this);wm=(WindowManager)getSystemService(WINDOW_SERVICE);mqtt=new MqttLink(this);screenMode=new BridgeScreenMode(this);readPhoneVoltage(true);store.log("Accessibility enabled");configureMqtt();h.post(ticker);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event){
         if(!teaching||inspect||picker||event==null||!Store.VW.equals(str(event.getPackageName()))||event.isPassword()||locked())return;
@@ -257,11 +257,15 @@ public class BridgeService extends AccessibilityService {
         if(r!=null)r.recycle();
         List<AccessibilityWindowInfo> windows=getWindows();
         if(windows==null)return null;
-        try{for(AccessibilityWindowInfo w:windows){
-            if(w.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION||!(w.isActive()||w.isFocused()))continue;
-            AccessibilityNodeInfo node=w.getRoot();
-            if(node!=null){if(Store.VW.equals(str(node.getPackageName())))return node;node.recycle();}
-        }}finally{for(AccessibilityWindowInfo w:windows)w.recycle();}
+        // PR #1 (privettoli): release every window, including on an early return.
+        // The returned root node is independently owned by the caller.
+        try{
+            for(AccessibilityWindowInfo w:windows){
+                if(w.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION||!(w.isActive()||w.isFocused()))continue;
+                AccessibilityNodeInfo node=w.getRoot();
+                if(node!=null){if(Store.VW.equals(str(node.getPackageName())))return node;node.recycle();}
+            }
+        }finally{for(AccessibilityWindowInfo w:windows)w.recycle();}
         return null;
     }
     boolean scheduledRefreshRunning(){return running!=null&&running.scheduled;}
@@ -323,6 +327,7 @@ public class BridgeService extends AccessibilityService {
     }
     String jobLabel(Job j){RefreshKind k=RefreshKind.forCommand(j.cmd);return j.scheduled&&k!=null?"Automatic "+k.label.toLowerCase(Locale.ROOT)+" refresh":Store.label(j.cmd);}
     void tick(){
+        if(updater!=null)updater.check(false);
         long now=System.currentTimeMillis();
         configureRefreshSchedules();
         screenMode.updateCpu();readPhoneVoltage(false);

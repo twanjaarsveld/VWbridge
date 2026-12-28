@@ -46,7 +46,7 @@ final class VwChargingReading {
         // Text and contentDescription describe the same current charging state.
         if(t.equals("currently charging")||Arrays.asList(ON).contains(t))return "charging";
         if(t.equals("currently not charging"))return "not charging";
-        if(t.equals("charging complete")||t.equals("charging finished")||t.equals("charging ended")||t.equals("target charge level reached")||t.equals("charge target reached")||t.equals("charging target reached"))return "charging completed";
+        if(t.matches("(?:charging|charge|charging process) (?:is )?(?:complete|completed|finished|ended|done|successful)|(?:battery (?:is )?)?fully charged|charged|(?:target charge level|target charging level|charge target|charging target|charge limit|charging limit|target charge|target) (?:has been |is )?reached"))return "charging completed";
         for(String[] states:new String[][]{OFF,TRANSITION})for(String state:states)if(t.equals(state))return state;
         return null;
     }
@@ -132,11 +132,16 @@ final class VwChargingReading {
         return new DashboardState(false,null);
     }
     static final class Result{
-        final boolean recognized;final String status,mode;final Boolean active;
+        final boolean recognized,stateEvidence;final String status,mode;final Boolean active;
         final Double power,speed,remaining,battery,range;
         final VwTapGeometry.Box sheet;
-        Result(boolean recognized,String status,String mode,Double power,Double speed,Double remaining,Double battery,Double range,VwTapGeometry.Box sheet){
-            this.recognized=recognized;this.status=status;this.mode=mode;this.active=active(status);this.power=Boolean.FALSE.equals(active)?Double.valueOf(0):power;this.speed=Boolean.FALSE.equals(active)?Double.valueOf(0):speed;this.remaining=Boolean.FALSE.equals(active)?(targetReached(status)?Double.valueOf(0):null):remaining;this.battery=battery;this.range=range;this.sheet=sheet;
+        Result(boolean recognized,String status,String mode,Double power,Double speed,Double remaining,Double battery,Double range,VwTapGeometry.Box sheet){this(recognized,status,mode,power,speed,remaining,battery,range,sheet,status!=null);}
+        Result(boolean recognized,String status,String mode,Double power,Double speed,Double remaining,Double battery,Double range,VwTapGeometry.Box sheet,boolean stateEvidence){
+            this.recognized=recognized;this.stateEvidence=stateEvidence;this.status=status;this.mode=mode;this.active=active(status);this.power=Boolean.FALSE.equals(active)?Double.valueOf(0):power;this.speed=Boolean.FALSE.equals(active)?Double.valueOf(0):speed;this.remaining=Boolean.FALSE.equals(active)?(targetReached(status)?Double.valueOf(0):null):remaining;this.battery=battery;this.range=range;this.sheet=sheet;
+        }
+        Result withDashboardFallback(DashboardState dashboard){
+            if(status!=null||stateEvidence||dashboard==null||active(dashboard.status)==null)return this;
+            return new Result(recognized,dashboard.status,mode,power,speed,remaining,battery,range,sheet,true);
         }
         String summary(){return (status==null?"Charging details":status)+(power==null?"":" · "+VehicleTelemetry.displayWhole(power)+" kW")+(speed==null?"":" · "+VehicleTelemetry.displayWhole(speed)+" km/h")+(remaining==null?"":" · "+VehicleTelemetry.displayWhole(remaining)+" min");}
     }
@@ -267,11 +272,21 @@ final class VwChargingReading {
             scope.add(t);labels.add(t.text);
         }
         boolean knownSoc=containsSocField(all,sheet),knownRange=false;
-        boolean explicitStart=false,explicitStop=false,genericStart=false,genericStop=false,hasPlainSoc=false,conservation=false;
+        boolean explicitStart=false,explicitStop=false,genericStart=false,genericStop=false,hasPlainSoc=false,explicitState=false,statsFields=false,plainKnownSoc=false,unknownSocState=false;
+        List<VwTapGeometry.Box> socFields=new ArrayList<>();
+        for(VwBatteryReading.Token t:all)if(t.box.valid()&&sheet.contains(t.box)){
+            if(id(t.id,"rangeArcBatterySoc"))socFields.add(t.box);
+            knownRange|=id(t.id,"rangeArcRangeAndUnit");
+            statsFields|=id(t.id,"chargingStatsRemainingChargeTime")||id(t.id,"chargingStatsChargeRate")||id(t.id,"chargingStatsChargePower");
+        }
         for(VwBatteryReading.Token t:scope){
             knownRange|=t.text.startsWith("range overview")||t.text.startsWith("battery range")||id(t.id,"rangeArcRangeAndUnit");
             if(plainSoc(t.text))hasPlainSoc=true;
-            conservation|="conservation charging".equals(status(t.text));
+            explicitState|=status(t.text)!=null;
+            for(VwTapGeometry.Box b:socFields)if(b.contains(t.box)){
+                if(plainSoc(t.text))plainKnownSoc=true;
+                else if(status(t.text)==null)unknownSocState=true;
+            }
             if(t.box.y()>sheet.t+sheet.h()*.80){
                 explicitStart|=explicitAction(t.text,true);explicitStop|=explicitAction(t.text,false);
                 genericStart|=action(t.text,true);genericStop|=action(t.text,false);
@@ -281,8 +296,12 @@ final class VwChargingReading {
         // Only accept the otherwise-unknown layout with its actual SOC field and independent range/CTA anchors.
         // A target-reached sheet may omit the CTA and charging stats entirely.
         // Require the real bottom sheet and actual SOC/range anchors for that variant.
-        boolean conservationSheet=actualSheet&&knownSoc&&knownRange&&conservation;
-        boolean structural=knownSoc&&knownRange&&(genericStart||genericStop)&&hasPlainSoc||conservationSheet;
+        boolean statusSheet=actualSheet&&knownSoc&&knownRange&&explicitState;
+        // A completed/unplugged sheet can lose both its CTA and status narration.
+        // Only infer idle from the actual SOC field, independent range anchor,
+        // and absence of charging statistics/action evidence.
+        boolean idleSheet=actualSheet&&knownSoc&&knownRange&&plainKnownSoc&&!unknownSocState&&!statsFields&&!genericStop&&!explicitStop;
+        boolean structural=(knownSoc&&knownRange&&(genericStart||genericStop)&&hasPlainSoc)||statusSheet||idleSheet;
         if(!likelyPage(labels)&&!structural)return empty();
         if(page==VwPresetRules.Page.UNKNOWN&&!structural)return empty();
         Set<String> statuses=new LinkedHashSet<>(),modes=new LinkedHashSet<>();
@@ -328,10 +347,10 @@ final class VwChargingReading {
         fieldEvidence.combineComponents();d.merge(fieldEvidence);
         String state=resolveState(statuses);
         // A plain SOC plus a verified Start charging CTA (not generic climate Start) is inactive.
-        if(statuses.isEmpty()&&hasPlainSoc&&knownRange&&(explicitStart||structural&&genericStart)&&!genericStop&&!explicitStop&&p.isEmpty()&&v.isEmpty())state="not charging";
+        if(statuses.isEmpty()&&hasPlainSoc&&knownRange&&(explicitStart||structural&&genericStart||idleSheet)&&!genericStop&&!explicitStop&&p.isEmpty()&&v.isEmpty()&&d.resolve()==null)state="not charging";
         if(state==null){p.clear();v.clear();d=new DurationEvidence();}
 
-        return new Result(true,state,uniqueText(modes),VwBatteryReading.unique(p),VwBatteryReading.unique(v),d.resolve(),VwBatteryReading.unique(soc),VwBatteryReading.unique(range),sheet);
+        return new Result(true,state,uniqueText(modes),VwBatteryReading.unique(p),VwBatteryReading.unique(v),d.resolve(),VwBatteryReading.unique(soc),VwBatteryReading.unique(range),sheet,!statuses.isEmpty()||state!=null);
     }
     static VwTapGeometry.Box actionBox(Result result,VwTapGeometry.Box frame,List<VwTapGeometry.Box> buttons){
         if(!result.recognized||result.sheet==null)return null;

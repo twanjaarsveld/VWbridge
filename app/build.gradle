@@ -6,8 +6,8 @@ android {
         applicationId 'nl.twanjaarsveld.vwbridge'
         minSdk 26
         targetSdk 35
-        versionCode 32
-        versionName '0.6.26'
+        versionCode 36
+        versionName '0.6.30'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }

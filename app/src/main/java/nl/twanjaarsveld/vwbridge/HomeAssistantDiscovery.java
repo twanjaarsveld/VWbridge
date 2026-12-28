@@ -19,7 +19,7 @@ final class HomeAssistantDiscovery {
     String configTopic(String type,String object){return root+"/"+type+"/"+id+"/"+object+"/config";}
     JSONObject common(String object,String name)throws JSONException{
         JSONObject device=new JSONObject();device.put("identifiers",new JSONArray().put(id));
-        device.put("name","VW Bridge");device.put("manufacturer","Twan Jaarsveld");device.put("model","VW Bridge");device.put("sw_version","0.6.26");
+        device.put("name","VW Bridge");device.put("manufacturer","Twan Jaarsveld");device.put("model","VW Bridge");device.put("sw_version","0.6.30");
         JSONObject cfg=new JSONObject();cfg.put("unique_id",id+"_"+object);cfg.put("name",name);cfg.put("device",device);return cfg;
     }
     // HA entity availability represents the MQTT transport, NOT execution readiness.

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 classes=build/jvm-smoke
 mkdir -p "$classes"
 src=app/src/main/java/nl/twanjaarsveld/vwbridge
-names=(VehicleTelemetry HomeAssistantDiscovery LocationShare MqttSettings RefreshKind ChargingRefreshSchedule VwPresetRules VwLabels VwTapGeometry VwBatteryReading VwChargeLimitFlow VwChargingReading VwClimatePanel VwTemperatureWheel VwTemperatureFlow VwMapCaptureGeometry VwMapTapPlan VwMapVision VwMapTarget VwTouchCalibration ScreenWakePolicy PhoneBatteryVoltage VwMapSemantic ChargingPublishQueue VwOdometer)
+names=(VehicleTelemetry HomeAssistantDiscovery LocationShare MqttSettings RefreshKind ChargingRefreshSchedule VwPresetRules VwLabels VwTapGeometry VwBatteryReading VwChargeLimitFlow VwChargingReading VwClimatePanel VwTemperatureWheel VwTemperatureFlow VwMapCaptureGeometry VwMapTapPlan VwMapVision VwMapTarget VwTouchCalibration ScreenWakePolicy PhoneBatteryVoltage VwMapSemantic ChargingPublishQueue VwClimateSync VwOdometer GithubRelease)
 files=()
 for n in "${names[@]}"; do files+=("$src/$n.java"); done
 if command -v javac >/dev/null 2>&1; then
@@ -24,5 +24,6 @@ for t in tests/*Smoke.java; do
     [[ "$name" == MqttSmoke ]] && continue
     java -cp "$classes:$JSON:$PAHO" "nl.twanjaarsveld.vwbridge.$name"
 done
+python3 tests/root-window-lifecycle.py
 # Uses an ephemeral loopback broker; no external broker or real credentials.
 python3 tests/broker.py "$classes:$JSON:$PAHO"

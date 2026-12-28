@@ -28,6 +28,8 @@ No root access or Volkswagen API required.
 - Custom action recording
 - Offline testing without MQTT
 - English and Dutch Volkswagen app support
+- Odometer synchronization
+- Automatic GitHub APK update downloads (v0.6.30+)
 
 ## Requirements
 
@@ -45,6 +47,10 @@ No root access or Volkswagen API required.
 3. Download and install the VW Bridge APK.
 4. Open VW Bridge and enable its Accessibility service.
 5. Test the vehicle controls directly from VW Bridge.
+
+## App updates
+
+Starting with v0.6.30, VW Bridge checks the latest stable GitHub release every six hours and automatically downloads a newer signed APK. Turn automatic downloads off or check manually under **App updates**. Tap **Install update** and confirm the Android installer; existing settings are preserved.
 
 ## MQTT setup
 

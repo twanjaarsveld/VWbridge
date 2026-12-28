@@ -17,6 +17,7 @@ public class MainActivity extends Activity {
     Store store; LinearLayout body; TextView status, log, vehicleValues, quickState, chargingValues, locationValues, phoneVoltage, screenModeStatus; final java.util.EnumMap<RefreshKind,RefreshUi> refreshUis=new java.util.EnumMap<>(RefreshKind.class);
     EditText broker,port,user,password,topic,haRoot; CheckBox tls,foreground,haDiscovery; TextView mqttStatus,testResult,haStatus; Button testButton; String confirmedPlain=""; boolean testing=false;
     Handler h=new Handler(Looper.getMainLooper());
+    BridgeUpdater updater; TextView updateStatus; Button updateCheck,updateInstall;
     final Runnable refresh=new Runnable(){public void run(){update();h.postDelayed(this,800);}};
     int dp(float v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     TextView txt(String text,int size,int color,boolean bold){
@@ -31,11 +32,11 @@ public class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     BridgeService service(){BridgeService s=BridgeService.instance;if(s==null)toast("First enable VW Bridge in Android Accessibility settings.");return s;}
     @Override public void onCreate(Bundle b){
-        super.onCreate(b);store=new Store(this);
+        super.onCreate(b);store=new Store(this);updater=BridgeUpdater.get(this);
         if(Build.VERSION.SDK_INT>=35) getWindow().getDecorView().setOnApplyWindowInsetsListener((v,i)->{android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);return i;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(18),dp(18),dp(18),dp(28));scroll.addView(body);setContentView(scroll);
-        add(body,txt("VW Bridge",32,INK,true));add(body,txt("MQTT vehicle bridge  ·  v0.6.26",14,MUTED,false));space(body,18);
+        add(body,txt("VW Bridge",32,INK,true));add(body,txt("MQTT vehicle bridge  ·  v0.6.30",14,MUTED,false));space(body,18);
         LinearLayout c=card("Bridge status");
         status=txt("",15,INK,true);add(c,status);space(c,8);
         phoneVoltage=txt("Phone battery voltage: Not read yet",14,MUTED,false);add(c,phoneVoltage);space(c,10);
@@ -87,6 +88,13 @@ public class MainActivity extends Activity {
             update();
         });
         add(c,txt("For a powered spare phone without a PIN or password.",13,MUTED,false));
+        space(body,12);
+        c=card("App updates");
+        CheckBox autoUpdate=check(c,"Automatically download GitHub updates",updater.auto());
+        autoUpdate.setOnCheckedChangeListener((v,checked)->updater.setAuto(checked));
+        updateStatus=txt(updater.status(),14,MUTED,false);add(c,updateStatus);space(c,8);
+        updateCheck=button("Check for updates",false,()->updater.check(true));add(c,updateCheck);
+        updateInstall=button("Install update",true,()->updater.install(this));space(c,6);add(c,updateInstall);
         space(body,12);
         c=card("Diagnostics");
         full(c,"Inspect Volkswagen controls",true,()->{BridgeService s=service();if(s!=null)s.beginTeach(null);});
@@ -265,6 +273,11 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(Store.label(cmd)+" · saved steps").setMessage(text.toString()).setPositiveButton("Close",null).show();
     }
     void update(){
+        if(updater!=null&&updateStatus!=null){
+            updater.check(false);
+            updateStatus.setText(updater.status());updateCheck.setEnabled(!updater.busy);
+            updateInstall.setVisibility(updater.ready()?View.VISIBLE:View.GONE);updateInstall.setEnabled(!updater.busy);
+        }
         if(status==null)return;
         BridgeService s=BridgeService.instance;
         status.setText((s!=null?"● Accessibility enabled":"○ Accessibility not connected")+(s==null?"":s.teaching?" · Inspecting":s.running!=null?"\nRunning: "+Store.label(s.running.cmd):" · Idle"));
@@ -325,6 +338,6 @@ public class MainActivity extends Activity {
         }
         String l=store.get("log","");log.setText(l.isEmpty()?"No activity yet.":l);
     }
-    @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);h.post(refresh);}
+    @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);h.post(refresh);if(updater!=null)updater.check(false);}
     @Override protected void onPause(){h.removeCallbacks(refresh);super.onPause();}
 }
